@@ -209,7 +209,7 @@ export default function MusicView() {
       {aiOpen && <MusicAiConnect onClose={() => setAiOpen(false)} />}
       {msg && <p className="mu-msg" role="status">{msg}</p>}
       {sub === 'pl'
-        ? <PlaylistView engineState={state} busy={busy} act={act} setMsg={setMsg} play={play} audio={audio} />
+        ? <PlaylistView engineState={state} busy={busy} act={act} setMsg={setMsg} play={play} audio={audio} openAi={() => setAiOpen(true)} />
         : <div className="mu-cols">{left}{mid}{right}</div>}
       <footer className="mu-log" data-testid="music-log">
         <span className="mu-ace-small">음악 생성 모델: <AceMusicLink>ACE Music</AceMusicLink> V1 Flash (ACE Music v1 Flash Community License · <a href="#" onClick={(e) => { e.preventDefault(); api.musicLink('license'); }}>라이선스</a>)</span>

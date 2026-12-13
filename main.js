@@ -13471,17 +13471,8 @@ ipcMain.handle('music-pl-list', () => musicSvc().plList());
 ipcMain.handle('music-pl-get', (_e, a = {}) => musicSvc().plView(a.id));
 ipcMain.handle('music-pl-create', (_e, a = {}) => musicSvc().plCreate(a));
 ipcMain.handle('music-pl-save', (_e, a = {}) => musicSvc().plSave(a.id, a.patch || {}));
-ipcMain.handle('music-pl-plan', async (_e, a = {}) => {
-  const m = musicSvc(); const pl = m.plGetRaw(a.id);
-  const PP = require('./core/playlist-plan'); const CA = require('./core/claude-api');
-  const form = { category: pl.category, concept: pl.concept, count: pl.count, trackSec: pl.trackSec, vocal: pl.vocal, title: pl.title };
-  const q = PP.buildAsk(form);
-  log(`🎵 플리 곡 목록 쓰기 — ${q.form.cat.name} · ${q.form.count}곡`);
-  const r = await CA.ask({ use: 'playlist', system: q.system, text: q.text, maxTokens: 16000, timeoutMs: 300000, label: '플리 곡 목록', log });
-  if (!r.ok) throw new Error(r.error);
-  const j = CA.parseJson(r.text);
-  return m.plApplyPlan(a.id, PP.parsePlan(j, form));
-});
+// 🤖 곡 목록은 공식 Claude·Codex 앱이 음악 MCP(playlistPlan)로 써 보낸다 — ⛔ 음악 탭에서 유료 Claude API(claude-api)를 부르지 않는다(v1.0.85 · 로이 2026-12-13)
+ipcMain.handle('music-pl-restore', (_e, a = {}) => musicSvc().plRestorePlan(a.id));
 ipcMain.handle('music-pl-run', (_e, a = {}) => { const r = musicSvc().plRun(a.id, a.which); musicKick(); return r; });
 ipcMain.handle('music-pl-stop', async (_e, a = {}) => { const r = await musicSvc().plStop(a.id); musicKick(); return r; });
 ipcMain.handle('music-pl-import', async () => {
@@ -13551,6 +13542,14 @@ const MUSIC_MCP_METHODS = {
     return { total: l.songs.length, songs, log: l.log.slice(-10).map((x) => x.text), summary: `음악함 ${l.songs.length}곡${l.songs.length > songs.length ? `(최근 ${songs.length}곡)` : ''}` };
   },
   stop: async (a = {}) => { const m = musicSvc(); const s = await m.stop(String(a.jobId || ''), a.client); musicKick(); _musicNotify(); return MAC().jobView(s, await _musicEngineState()); },
+  // 🎵 플리 — 양식 읽기 · 곡 목록 보내기(검증 후 적용 · 곡 생성은 사람이 앱에서 · ⛔ plRun 을 여기 넣지 않는다)
+  playlistForm: async (a = {}) => musicSvc().plForm(a.id ? String(a.id) : ''),
+  playlistPlan: async (a = {}) => {
+    const r = musicSvc().plPlanFromAi(String(a.id || ''), { concept: a.concept, tracks: a.tracks, requestKey: a.requestKey }, { source: a.client || 'unknown', name: a.client });
+    logToFile(`🎵 [음악 MCP] 플리 곡 목록 ${r.duplicate ? '(같은 요청 — 건너뜀)' : r.count + '곡'} — ${String(a.client || '?').slice(0, 40)}`);
+    _musicNotify();
+    return r;
+  },
 };
 async function _musicMcpStart() {
   if (MUSIC_MCP.srv || HEADLESS || !feat('music')) return;

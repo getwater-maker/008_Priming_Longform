@@ -3,7 +3,9 @@
  * core/playlist-plan.js — 🎵 플리 제작안·곡 목록 한 곳(순수 · v1.0.83 · 설계 docs/설계_플리영상_2026-12-13.md §4).
  *   buildAsk(form) → Claude 에게 줄 {system, text} · parsePlan(text, form) → 검증한 {concept, tracks}
  *   normTrack(t) → 엔진에 보낼 곡 하나(곡 설명 = 영어 키워드 · 가사 = 한국어 + [Verse]/[Chorus] · 비우면 연주곡)
- *   부르는 곳 = main `music-pl-plan`(CA.ask({use:'playlist'})) · 곡 칸 저장(music-service.plSave)
+ *   부르는 곳 = 음악 MCP(music_playlist_form → music_playlist_plan · music-service.plForm/plPlanFromAi) · 곡 칸 저장(music-service.plSave)
+ *   🔑 v1.0.85(로이 2026-12-13): 곡 목록은 공식 Claude·Codex 앱(사용자 구독)이 MCP 로 써 보낸다 — ⛔ 유료 Claude API(claude-api)를 부르지 않는다.
+ *      askText(pl) = 화면 [📋 AI에게 부탁하기]가 복사해 주는 요청 문장 · RULES = 양식 응답에 실리는 규칙 줄
  *   🔴 AUP(ACE Music): 실존 가수 흉내 금지 — 곡 설명에 「~처럼·~스타일·목소리 흉내」 꼴이 있으면 거절한다(styleCopy).
  *   ⛔ 기존 곡·찬송가 가사·멜로디를 베끼게 하지 않는다(프롬프트에 못박는다).
  */
@@ -85,15 +87,31 @@ function buildAsk(form) {
 /** Claude 답 → {concept, tracks}. 곡 수가 다르면 잘라 내거나(많으면) 그대로(적으면 — 사람이 더한다). 곡마다 normTrack 으로 검증. */
 function parsePlan(json, form) {
   const f = normForm(form);
-  if (!json || typeof json !== 'object' || !Array.isArray(json.tracks) || !json.tracks.length) throw new Error('AI 답에 곡 목록이 없습니다 — 다시 눌러 보세요.');
+  if (!json || typeof json !== 'object' || !Array.isArray(json.tracks) || !json.tracks.length) throw new Error('AI 답에 곡 목록이 없습니다 — tracks 배열에 곡을 담아 다시 보내 주세요.');
   const tracks = json.tracks.slice(0, f.count).map((t, i) => {
     const d = Number(t && t.duration);
     const raw = { title: t && t.title, description: t && t.description, lyrics: f.vocal === 'bgm' ? '' : (t && t.lyrics) || '', duration: Number.isFinite(d) && d >= DUR_MIN && d <= DUR_MAX ? d : f.trackSec };
     const n = normTrack(raw, i);
-    if (f.vocal === 'vocal' && !n.lyrics) throw new Error(`${i + 1}번 곡에 가사가 없습니다 — 보컬곡 플리입니다. 다시 눌러 보세요.`);
+    if (f.vocal === 'vocal' && !n.lyrics) throw new Error(`${i + 1}번 곡에 가사가 없습니다 — 보컬곡 플리입니다. 가사를 넣어 다시 보내 주세요.`);
     return { title: n.title, description: n.description, lyrics: n.lyrics, duration: n.duration };
   });
   return { concept: clip(json.concept, LIMITS.concept), tracks };
 }
 
-module.exports = { LIMITS, DUR_MIN, DUR_MAX, normTrack, normForm, buildAsk, parsePlan, styleCopy, SYSTEM };
+/** 양식 응답에 싣는 규칙 줄(SYSTEM 의 「- 」 줄) */
+const RULES = SYSTEM.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
+
+/** 화면 [📋 AI에게 부탁하기]가 복사해 주는 요청 문장 — 공식 앱에 붙여 넣는다(곡 생성은 시키지 않는다) */
+function askText(pl = {}) {
+  const id = String(pl.id || '');
+  const title = clip(pl.title, LIMITS.title) || '플리';
+  const n = Math.round(Number(pl.count) || 0);
+  return [
+    `프라이밍 롱폼 🎵 음악 탭의 플리 「${title}」(id: ${id}) 곡 목록을 써 줘.`,
+    `1) priming-music 도구의 music_playlist_form(id: ${id})으로 카테고리·콘셉트·곡 수·곡 길이·보컬 여부와 규칙을 읽고`,
+    `2) 규칙대로 ${n ? n + '곡을' : '곡 목록을'} 써서 music_playlist_plan 으로 보내 줘.`,
+    '곡 생성(music_create)은 하지 마 — 곡은 내가 앱에서 직접 만들게.',
+  ].join('\n');
+}
+
+module.exports = { LIMITS, DUR_MIN, DUR_MAX, normTrack, normForm, buildAsk, parsePlan, styleCopy, SYSTEM, RULES, askText };

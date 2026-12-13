@@ -9,7 +9,7 @@
  *   [5] GPU 가 바쁘면 AI 요청도 거절(화면과 같은 create 길)
  *   [6] 복사용 설정 — Codex TOML · claude mcp add(--env 다음에 다른 옵션 · `--`) · 데스크톱 JSON · 출처 인자
  *   [7] 설정 파일 확인(읽기만) — 있으면 ✅ · 없으면 설정 안 됨 · 마지막 연결 기록
- *   [8] 중계(mcp/music-mcp.js) ↔ 통로('music' 종류) — 도구 6개 · hello(출처) · create 에 출처가 실린다 · 앱 꺼짐 = 「꺼져 있음」 · 롱폼 통로와 이름이 다르다
+ *   [8] 중계(mcp/music-mcp.js) ↔ 통로('music' 종류) — 도구 8개(플리 양식·곡 목록 보내기 v1.0.85) · hello(출처) · create 에 출처가 실린다 · 앱 꺼짐 = 「꺼져 있음」 · 롱폼 통로와 이름이 다르다
  *   [9] 정적 — 통로 표 이름 · 화면 생성은 언제나 직접 입력 · create 한 곳 · 롱폼 유료·업로드 도구 없음 · ACE Music 링크 유지 · 판 등록
  */
 const fs = require('fs'), path = require('path'), os = require('os');
@@ -158,7 +158,12 @@ function fakeFetch() {
   const init = await R.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '0.9' } });
   ok(init.result.serverInfo.name === 'priming-music' && /ACE Music/.test(init.result.instructions) && /requestKey/.test(init.result.instructions), 'initialize = priming-music · 안내에 ACE Music·requestKey');
   const tools = (await R.rpc('tools/list', {})).result.tools;
-  ok(tools.map((t) => t.name).join(',') === 'music_status,music_project,music_create,music_job,music_list,music_stop', '도구 6개: ' + tools.map((t) => t.name).join(','));
+  ok(tools.map((t) => t.name).join(',') === 'music_status,music_project,music_create,music_job,music_list,music_stop,music_playlist_form,music_playlist_plan', '도구 8개: ' + tools.map((t) => t.name).join(','));
+  {
+    const pf = tools.find((t) => t.name === 'music_playlist_form'), pp = tools.find((t) => t.name === 'music_playlist_plan');
+    ok(pf.annotations.readOnlyHint && !pp.annotations.readOnlyHint && ['id', 'requestKey', 'tracks'].every((k) => pp.inputSchema.required.includes(k)) && pp.inputSchema.properties.tracks.maxItems === 30, '플리: 양식 = 읽기 · 보내기 = id·requestKey·tracks 필수(30곡까지)');
+    ok(/곡을 만들지는 않는다/.test(pp.description) && !tools.some((t) => /plRun|playlist_run|playlist_make/.test(t.name)), '플리 곡 생성 도구 없음(사람이 앱에서 누른다)');
+  }
   ok(tools.find((t) => t.name === 'music_create').inputSchema.required.includes('requestKey') && tools.find((t) => t.name === 'music_job').annotations.readOnlyHint && !tools.find((t) => t.name === 'music_create').annotations.readOnlyHint, 'create 는 requestKey 필수 · 조회는 읽기 표시');
   const cr = await R.rpc('tools/call', { name: 'music_create', arguments: { requestKey: 'k-relay-0001', kind: 'bgm', mood: 'x', duration: 30 } });
   await new Promise((r) => setTimeout(r, 200));
@@ -181,7 +186,7 @@ function fakeFetch() {
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   const tbl = (main.match(/const MUSIC_MCP_METHODS = \{([\s\S]*?)\n\};/) || [])[1] || '';
   const names = [...tbl.matchAll(/^\s{2}(\w+): /gm)].map((m) => m[1]);
-  ok(names.join(',') === 'hello,status,project,create,job,list,stop', '음악 통로 표 = 7개(⛔ 롱폼 만들기·업로드·설정): ' + names.join(','));
+  ok(names.join(',') === 'hello,status,project,create,job,list,stop,playlistForm,playlistPlan', '음악 통로 표 = 9개(⛔ 롱폼 만들기·업로드·설정 · 플리 곡 생성): ' + names.join(','));
   ok(/create: async[\s\S]*?musicSvc\(\)\.create\(args\)/.test(tbl) && (main.match(/musicSvc\(\)\.create\(/g) || []).length === 2, '만들기는 화면과 같은 musicSvc().create 한 곳(두 곳에서만 부른다)');
   ok(/ipcMain\.handle\('music-create'[^\n]*source: 'manual'/.test(main), '화면 [생성] = 언제나 직접 입력(화면이 출처를 정하지 않는다)');
   ok(/_musicMcpStart[\s\S]{0,200}HEADLESS[\s\S]{0,120}PM_MUSIC_MCP_PIPE/.test(main), '무인 실행·시험(통로 미지정)에선 열지 않는다');

@@ -28,7 +28,7 @@ contextBridge.exposeInMainWorld('api', {
   musicPlGet: (a) => ipcRenderer.invoke('music-pl-get', a),
   musicPlCreate: (a) => ipcRenderer.invoke('music-pl-create', a),
   musicPlSave: (a) => ipcRenderer.invoke('music-pl-save', a),
-  musicPlPlan: (a) => ipcRenderer.invoke('music-pl-plan', a),
+  musicPlRestore: (a) => ipcRenderer.invoke('music-pl-restore', a),
   musicPlRun: (a) => ipcRenderer.invoke('music-pl-run', a),
   musicPlStop: (a) => ipcRenderer.invoke('music-pl-stop', a),
   musicPlImport: () => ipcRenderer.invoke('music-pl-import'),

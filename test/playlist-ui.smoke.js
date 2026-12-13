@@ -1,18 +1,20 @@
 'use strict';
 /**
  * node test/playlist-ui.smoke.js [--real] [--shot=파일] — 🎵 플리 P1 실제 앱 E2E(v1.0.83)
- *   [1] 음악 탭 → [플리] → ① 카테고리(6. 감성 카페) → ② 제작안(콘셉트 · ✍ AI 로 곡 목록 쓰기 = 가짜 Claude) → ③ 곡 3칸
+ *   [1] 음악 탭 → [플리] → ① 카테고리(6. 감성 카페) → ② 제작안(콘셉트) → [📋 AI에게 부탁하기](요청 문장 복사)
+ *       → 음악 MCP 중계(--client claude)로 양식 읽기 · 곡 목록 보내기 → ③ 곡 3칸 · 출처 Claude · 같은 요청 한 번
+ *       → Codex 가 다시 보내면 덮고 [↩ 이전 목록으로]로 되돌림 · 연결 안 됐으면 [🤖 AI 연결 설정] 창 · ⛔ 유료 Claude API 호출 0번(v1.0.85)
  *   [2] 🎵 대표 곡 만들기(앞 2곡) → 완료 → ▶ 재생(소리가 흐른다) → 🎵 나머지 만들기(3번만)
  *   [3] 끊기면 이어서 — 엔진이 꺼졌다 다시 켜지며 만들던 곡을 잃어도 그 곡부터 다시 만들어 끝낸다
  *   [4] 📥 스킬 플리 가져오기(가짜 스킬 폴더 — 원본 불변)
  *   기본 = 가짜 ACE 엔진(127.0.0.1 임의 포트 · PM_MUSIC_PORT — 로이 PC 의 진짜 엔진을 건드리지 않는다)
  *   --real = 이 PC 의 진짜 ACE Music 으로 30초 곡 3개 · 2번 곡을 만드는 중에 엔진을 끄고(/api/shutdown) start.ps1 로 다시 켠다
  *            ⚠ 엔진이 켜져 있고 다른 곡을 만들고 있지 않아야 한다(바쁘면 시작하지 않는다) · GPU 를 씀
- *   PM_UI_SMOKE=1 · 음악 기록 = PM_MUSIC_HOME(임시) · Claude = 가짜(global.__claudeApiTest)
+ *   PM_UI_SMOKE=1 · 음악 기록 = PM_MUSIC_HOME(임시) · 음악 MCP 통로 = PM_MUSIC_MCP_PIPE·TOKEN(임시) · Claude API = 가짜(불리면 기록 → 0번이어야 한다)
  */
 const { _electron: electron } = require('playwright');
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http'), crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const REAL = process.argv.includes('--real');
 const SHOT = (process.argv.find((x) => x.startsWith('--shot=')) || '').slice(7);
@@ -20,24 +22,29 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m); } };
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-pl-ui-'));
 const MHOME = path.join(TMP, 'music');
+const PIPE = `\\\\.\\pipe\\pm-pl-ui-e2e-${process.pid}`, TOKEN = path.join(TMP, 'music-mcp-token');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 가짜 Claude — 3곡(30초) · 2번은 보컬
+// AI 가 보낼 곡 목록 — 3곡(30초) · 2번은 보컬
+const PLAN = { concept: '비 오는 밤 창가의 잔잔한 카페', tracks: [
+  { title: '창가 빗소리', description: 'cozy cafe lofi jazz, soft piano, brushed drums, 80 BPM', lyrics: '', duration: 30 },
+  { title: '라떼 한 잔', description: 'warm acoustic cafe pop, nylon guitar, gentle female vocal, 90 BPM', lyrics: '[Verse]\n창밖엔 비가 내리고\n따뜻한 잔을 감싸 쥐네\n\n[Chorus]\n오늘은 천천히 가도 돼', duration: 30 },
+  { title: '마감 전 피아노', description: 'late night solo piano, soft rain ambience, 70 BPM', lyrics: '', duration: 30 } ] };
+// 가짜 Claude API — 음악 탭은 부르지 않아야 한다(불리면 기록만 하고 오류)
 const FAKE_CLAUDE = () => {
   global.__claudeCalls = [];
-  global.__claudeApiTest = {
-    cfg: { key: 'sk-test-fake' },
-    fetch: async (_u, o) => {
-      const b = JSON.parse(o.body); global.__claudeCalls.push({ system: b.system, text: b.messages[0].content });
-      const plan = { concept: '비 오는 밤 창가의 잔잔한 카페', tracks: [
-        { title: '창가 빗소리', description: 'cozy cafe lofi jazz, soft piano, brushed drums, 80 BPM', lyrics: '', duration: 30 },
-        { title: '라떼 한 잔', description: 'warm acoustic cafe pop, nylon guitar, gentle female vocal, 90 BPM', lyrics: '[Verse]\n창밖엔 비가 내리고\n따뜻한 잔을 감싸 쥐네\n\n[Chorus]\n오늘은 천천히 가도 돼', duration: 30 },
-        { title: '마감 전 피아노', description: 'late night solo piano, soft rain ambience, 70 BPM', lyrics: '', duration: 30 } ] };
-      const payload = { content: [{ type: 'text', text: '```json\n' + JSON.stringify(plan) + '\n```' }], usage: { input_tokens: 900, output_tokens: 500 }, model: 'claude-opus-5-5', stop_reason: 'end_turn' };
-      return { status: 200, text: async () => JSON.stringify(payload), headers: { get: () => null } };
-    },
-  };
+  global.__claudeApiTest = { cfg: { key: 'sk-test-fake' }, fetch: async (u, o) => { global.__claudeCalls.push(String(u)); return { status: 500, text: async () => '{}', headers: { get: () => null } }; } };
 };
+// 음악 MCP 중계(mcp/music-mcp.js) — 공식 앱 대신 시험이 stdio 로 부른다
+function relay(env, client) {
+  const cp = spawn(process.execPath, [path.join(ROOT, 'mcp', 'music-mcp.js'), '--client', client], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let buf = '', seq = 0; const w = new Map();
+  cp.stdout.setEncoding('utf8');
+  cp.stdout.on('data', (d) => { buf += d; let k; while ((k = buf.indexOf('\n')) >= 0) { const o = JSON.parse(buf.slice(0, k)); buf = buf.slice(k + 1); const fn = w.get(o.id); if (fn) { w.delete(o.id); fn(o); } } });
+  const rpc = (method, params) => new Promise((res, rej) => { const id = ++seq; w.set(id, res); cp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); setTimeout(() => { if (w.has(id)) rej(new Error('답 없음 ' + method)); }, 30000); });
+  const call = async (name, args = {}) => { const r = (await rpc('tools/call', { name, arguments: args })).result; return r.structuredContent || { error: r.content[0].text }; };
+  return { rpc, call, end: () => new Promise((r) => { cp.on('close', r); cp.stdin.end(); }) };
+}
 
 // 가짜 ACE 엔진(HTTP) — 진짜 MP3(ffmpeg 사인파)를 준다 · lose() = 재시작으로 곡을 잃음
 function fakeServer(mp3) {
@@ -105,7 +112,7 @@ async function waitTracks(win, pred, ms, label) {
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=30', '-b:a', '96k', mp3]);
     fake = await fakeServer(fs.readFileSync(mp3));
   }
-  const env = { ...process.env, PM_UI_SMOKE: '1', PM_MUSIC_HOME: MHOME };
+  const env = { ...process.env, PM_UI_SMOKE: '1', PM_MUSIC_HOME: MHOME, PM_MUSIC_MCP_PIPE: PIPE, PM_MUSIC_MCP_TOKEN_FILE: TOKEN };
   if (fake) env.PM_MUSIC_PORT = String(fake.port); else delete env.PM_MUSIC_PORT;
   const app = await electron.launch({ args: [ROOT], env });
   const errs = [];
@@ -115,6 +122,8 @@ async function waitTracks(win, pred, ms, label) {
     await win.waitForSelector('h1', { timeout: 20000 });
     await win.setViewportSize({ width: 1366, height: 800 }).catch(() => {});
     await app.evaluate(FAKE_CLAUDE);
+    win.on('dialog', (d) => d.accept().catch(() => {}));   // [↩ 이전 목록으로] 확인 창
+    const clip0 = await app.evaluate(({ clipboard }) => clipboard.readText()).catch(() => '');
 
     console.log('\n[1] 카테고리 → 제작안 → AI 곡 목록');
     await win.click('[data-testid="music-tab"]');
@@ -131,13 +140,48 @@ async function waitTracks(win, pred, ms, label) {
     await win.fill('[data-testid="pl-tracksec"]', '30');
     await win.locator('[data-testid="pl-title"]').click();   // 칸을 떠나야(blur) 저장
     await sleep(800);
-    await win.click('[data-testid="pl-ai-plan"]');
-    await win.waitForSelector('[data-testid="pl-songs"]', { timeout: 15000 });
+    ok(await win.locator('[data-testid="pl-ai-plan"]').count() === 0 && /AI에게 부탁하기/.test(await win.locator('[data-testid="pl-ai-ask"]').innerText()), '옛 [✍ AI 로 곡 목록 쓰기] 없음 · [📋 AI에게 부탁하기]');
+    ok(await win.locator('[data-testid="pl-manual"]').isEnabled(), '손으로 쓰는 길 [＋ 직접 쓰기] 그대로');
+    await win.click('[data-testid="pl-ai-ask"]');
+    await win.waitForFunction(() => /요청 문장을 복사/.test((document.querySelector('.mu-msg') || {}).textContent || ''), null, { timeout: 5000 }).catch(() => {});
+    const pls0 = fs.readdirSync(path.join(MHOME, 'playlists')); const plId = pls0[0];
+    const clip = await app.evaluate(({ clipboard }) => clipboard.readText());
+    ok(clip.includes('(id: ' + plId + ')') && /music_playlist_form/.test(clip) && /3곡을/.test(clip) && /music_create\)은 하지 마/.test(clip), '복사한 요청 문장 = 이 플리 id · 3곡 · 양식 → 보내기 · 곡 생성 금지');
+    if (await win.locator('[data-testid="music-ai-modal"]').count()) await win.click('[data-testid="music-ai-close"]');   // 이 PC 에 연결이 없으면 설정 창이 열린다(아래에서 따로 본다)
+
+    const C = relay(env, 'claude');
+    await C.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: 'e2e' } });
+    const fm = await C.call('music_playlist_form', { id: plId });
+    ok(fm.found && fm.id === plId && fm.category.name === '감성 카페' && /비 오는 밤 창가, 혼자 일하며/.test(fm.concept) && fm.count === 3 && fm.trackSec === 30 && fm.rules.some((r) => /실존 가수/.test(r)), 'MCP 양식 = 카테고리·로이 콘셉트·3곡·30초·규칙');
+    const bad = await C.call('music_playlist_plan', { id: plId, requestKey: 'e2e-pl-copy-01', tracks: [{ title: 'x', description: 'sounds like Someone, piano', duration: 30 }] });
+    ok(/흉내/.test(bad.error || '') && (await win.locator('[data-testid="pl-track"]').count()) === 0, '실존 가수 흉내 → 거절 · 화면 그대로');
+    const p1 = await C.call('music_playlist_plan', { id: plId, requestKey: 'e2e-pl-claude-01', concept: PLAN.concept, tracks: PLAN.tracks });
+    ok(!p1.duplicate && p1.count === 3, 'MCP 곡 목록 보내기 → 3곡 적용');
+    await win.waitForSelector('[data-testid="pl-songs"]', { timeout: 10000 });
     await win.waitForFunction(() => document.querySelectorAll('[data-testid="pl-track"]').length === 3, null, { timeout: 10000 }).catch(() => {});
-    const calls = await app.evaluate(() => global.__claudeCalls);
-    ok(calls.length === 1 && /감성 카페/.test(calls[0].text) && /비 오는 밤 창가, 혼자 일하며/.test(calls[0].text) && /3곡 · 곡마다 약 30초/.test(calls[0].text), 'Claude 질문 = 카테고리 · 로이 콘셉트 · 3곡 · 30초');
     const titles = await win.$$eval('[data-testid="pl-track"] .pl-track-h input', (els) => els.map((e) => e.value));
-    ok(titles.join() === '창가 빗소리,라떼 한 잔,마감 전 피아노', '③ 곡 3칸: ' + titles.join(' / '));
+    ok(titles.join() === '창가 빗소리,라떼 한 잔,마감 전 피아노', '② 제작안에서 기다리던 화면이 ③ 곡 3칸으로: ' + titles.join(' / '));
+    ok((await win.locator('[data-testid="pl-from-src"]').innerText()) === 'Claude' && /곡 목록 3곡/.test(await win.locator('.mu-msg').innerText().catch(() => '')), '출처 Claude 표시 · 알림');
+    const p1b = await C.call('music_playlist_plan', { id: plId, requestKey: 'e2e-pl-claude-01', concept: PLAN.concept, tracks: PLAN.tracks });
+    ok(p1b.duplicate, '같은 요청 두 번 → 한 번만(duplicate)');
+    const X = relay(env, 'codex');
+    await X.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: 'e2e' } });
+    await X.call('music_playlist_plan', { id: plId, requestKey: 'e2e-pl-codex-01', tracks: [{ title: '덮는 곡', description: 'bossa nova, 95 BPM', lyrics: '', duration: 30 }] });
+    await win.waitForFunction(() => document.querySelectorAll('[data-testid="pl-track"]').length === 1, null, { timeout: 10000 }).catch(() => {});
+    ok((await win.locator('[data-testid="pl-from-src"]').innerText()) === 'Codex' && await win.locator('[data-testid="pl-restore"]').isVisible(), 'Codex 가 덮으면 출처 Codex · [↩ 이전 목록으로]');
+    await win.click('[data-testid="pl-restore"]');
+    await win.waitForFunction(() => document.querySelectorAll('[data-testid="pl-track"]').length === 3, null, { timeout: 10000 }).catch(() => {});
+    ok((await win.locator('[data-testid="pl-from-src"]').innerText()) === 'Claude' && (await win.$$eval('[data-testid="pl-track"] .pl-track-h input', (els) => els.map((e) => e.value))).join() === titles.join(), '되돌리기 → Claude 3곡으로');
+    await C.end(); await X.end();
+    // 연결 안 된 PC — [📋 AI에게 부탁하기]가 [🤖 AI 연결 설정] 창을 연다(설정 파일 확인 결과만 가짜로)
+    await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('music-ai-connect'); const no = { installed: false, configured: false, file: '' }; ipcMain.handle('music-ai-connect', () => ({ codexToml: '', claudeCmd: '', desktopJson: '', checks: { codex: no, claudeCode: no, claudeDesktop: no }, seen: {}, pipeOpen: true })); });
+    await win.click('[data-testid="pl-steps"] button[data-step="plan"]');
+    await win.click('[data-testid="pl-ai-ask"]');
+    await win.waitForSelector('[data-testid="music-ai-modal"]', { timeout: 5000 }).catch(() => {});
+    ok(await win.locator('[data-testid="music-ai-modal"]').count() === 1 && /AI 연결 설정/.test(await win.locator('.mu-msg').innerText().catch(() => '')), '연결 안 됐으면 복사 + [🤖 AI 연결 설정] 창');
+    if (await win.locator('[data-testid="music-ai-modal"]').count()) await win.click('[data-testid="music-ai-close"]');
+    await win.click('[data-testid="pl-steps"] button[data-step="songs"]');
+    await app.evaluate(({ clipboard }, t) => clipboard.writeText(t), clip0).catch(() => {});   // 로이 클립보드 되돌림
     const pls = fs.readdirSync(path.join(MHOME, 'playlists'));
     const plFile = path.join(MHOME, 'playlists', pls[0], 'playlist.json');
     const pj = JSON.parse(fs.readFileSync(plFile, 'utf8'));
@@ -198,6 +242,8 @@ async function waitTracks(win, pred, ms, label) {
     await win.waitForFunction(() => document.querySelectorAll('[data-testid="pl-item"]').length === 2, null, { timeout: 8000 }).catch(() => {});
     ok(await win.locator('[data-testid="pl-item"]').count() === 2 && /시험 사이퍼/.test(await win.locator('[data-testid="pl-list"]').innerText()), '가져온 플리가 목록에');
     ok(crypto.createHash('md5').update(fs.readFileSync(src)).digest('hex') === h0, '스킬 폴더 원본 그대로');
+    const paid = await app.evaluate(() => global.__claudeCalls || []);
+    ok(paid.length === 0, '음악 탭 전 과정에서 유료 Claude API(api.anthropic.com) 호출 0번' + (paid.length ? ': ' + paid.join(', ') : ''));
     ok(errs.length === 0, '화면 오류 없음' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
   } catch (e) {
     fail++; console.log('  ✗ 예외: ' + e.message);

@@ -1,8 +1,11 @@
 // 🎵 플리 화면(v1.0.83 · P1 — 설계 docs/설계_플리영상_2026-12-13.md) — ① 카테고리 ② 제작안 ③ 곡 (④ 배경 ⑤ 굽기 ⑥ 올리기 = P2~P4)
 //   저장·줄 = main(core/music-service pl*) · 카테고리 = core/playlist-categories · 단계 이름 = core/music-phase(⛔ % 를 지어내지 않는다)
+//   🤖 곡 목록 = [📋 AI에게 부탁하기](요청 문장 복사 · core/playlist-plan.askText) → 공식 Claude·Codex 앱이 음악 MCP 로 보낸다(v1.0.85)
+//      ⛔ 이 화면에서 유료 Claude API 를 부르지 않는다 · 출처 = planFrom.label(main 이 준 낱말) · [↩ 이전 목록으로] = music-pl-restore
 import React, { useEffect, useRef, useState } from 'react';
 import MP from '../../core/music-phase.js';
 import PC from '../../core/playlist-categories.js';
+import PP from '../../core/playlist-plan.js';
 
 const api = window.api;
 const mmss = (sec) => { const s = Math.round(Number(sec) || 0); const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
@@ -11,15 +14,17 @@ const STEPS = [
   { id: 'cat', label: '① 카테고리' }, { id: 'plan', label: '② 제작안' }, { id: 'songs', label: '③ 곡' },
   { id: 'bg', label: '④ 배경', later: 'P3 — AI 그림·움직이는 배경' }, { id: 'render', label: '⑤ 굽기', later: 'P2 — 플리 영상 굽기' }, { id: 'upload', label: '⑥ 올리기', later: 'P4 — 채널사업부 결정 뒤' },
 ];
+const kst = (iso) => { try { return new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
 const TRACK_STATE = { none: '아직', queued: '차례 기다림', done: '완료', failed: '실패', stopped: '중지됨' };
 
-export default function PlaylistView({ engineState, busy, act, setMsg, play, audio }) {
+export default function PlaylistView({ engineState, busy, act, setMsg, play, audio, openAi }) {
   const [list, setList] = useState([]);
   const [cur, setCur] = useState(null);        // plView
   const [step, setStep] = useState('cat');
   const [edit, setEdit] = useState(null);      // 고치는 곡 목록(저장 전)
   const [open, setOpen] = useState('');        // 펼친 곡 칸 key
   const curId = useRef('');
+  const planAt = useRef({});                   // 플리마다 마지막으로 본 AI 곡 목록 시각 — 새로 오면 ③ 곡으로
 
   async function reload(id = curId.current) {
     const l = await api.musicPlList(); setList(l || []);
@@ -36,6 +41,38 @@ export default function PlaylistView({ engineState, busy, act, setMsg, play, aud
   function pick(id) { curId.current = id; setEdit(null); setOpen(''); api.musicPlGet({ id }).then((v) => { if (curId.current === id) { setCur(v); setStep(v.tracks.length ? 'songs' : 'plan'); } }); }
 
   const running = !!(cur && cur.run && cur.run.active);
+  // AI 곡 목록이 (MCP 로) 들어오면 — 고치던 칸을 버리고 ③ 곡으로 · 알림
+  const fromAt = cur && cur.planFrom ? cur.planFrom.at : '';
+  useEffect(() => {
+    if (!cur) return;
+    const seen = planAt.current;
+    if (!(cur.id in seen)) { seen[cur.id] = fromAt; return; }
+    if (fromAt && seen[cur.id] !== fromAt) {
+      seen[cur.id] = fromAt;
+      setEdit(null); setStep('songs');
+      setMsg(`${cur.planFrom.label} 가 곡 목록 ${cur.tracks.length}곡을 보냈습니다 — 고치고, 대표 곡부터 만들어 들어 보세요.`);
+    } else seen[cur.id] = fromAt;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur && cur.id, fromAt]);
+  const restore = () => act(async () => {
+    if (!window.confirm(`AI 가 보내기 전 곡 목록(${cur.prevCount}곡)으로 되돌립니다. 지금 목록에서 만든 곡 파일은 음악함에 그대로 남습니다. 되돌릴까요?`)) return;
+    const v = await api.musicPlRestore({ id: cur.id }); setCur(v); setEdit(null); planAt.current[v.id] = v.planFrom ? v.planFrom.at : '';
+    setMsg(`이전 곡 목록 ${v.tracks.length}곡으로 되돌렸습니다.`);
+  });
+  const fromBar = cur && cur.planFrom && (
+    <div className="mu-from" data-testid="pl-from">
+      <span>🤖 <b data-testid="pl-from-src">{cur.planFrom.label}</b> 가 보낸 곡 목록 · {cur.planFrom.count}곡 · {kst(cur.planFrom.at)}</span>
+      {cur.canRestore && <button type="button" className="ghost" disabled={busy || running} onClick={restore} data-testid="pl-restore" title="AI 가 덮기 전 곡 목록·콘셉트로 되돌립니다">↩ 이전 목록으로</button>}
+    </div>
+  );
+  const askAi = () => act(async () => {
+    const c = await api.musicAiConnect().catch(() => null);
+    const ck = (c && c.checks) || {};
+    const linked = !!((ck.codex && ck.codex.configured) || (ck.claudeCode && ck.claudeCode.configured) || (ck.claudeDesktop && ck.claudeDesktop.configured));
+    await api.musicAiCopy(PP.askText(cur));
+    if (!linked) { setMsg('요청 문장을 복사했습니다. 먼저 공식 AI 앱에 음악 도구를 연결하세요 — [🤖 AI 연결 설정] 창을 엽니다.'); if (openAi) openAi(); }
+    else setMsg('요청 문장을 복사했습니다 — 공식 Claude·Codex 앱 대화창에 붙여 넣으세요. AI 가 곡 목록을 보내면 ③ 곡에 출처와 함께 들어옵니다(곡은 여기서 직접 만듭니다).');
+  });
   const tracks = edit || (cur ? cur.tracks : []);
   const dirty = !!edit;
   const setTrack = (i, k, v) => setEdit((e) => (e || cur.tracks).map((t, j) => (j === i ? { ...t, [k]: v } : t)));
@@ -71,15 +108,11 @@ export default function PlaylistView({ engineState, busy, act, setMsg, play, aud
         </select></label>
       </div>
       <p className="mu-note">목표 길이 약 {mmss(cur.count * cur.trackSec)} · 카테고리 {cur.category}. {cur.catName}</p>
+      {fromBar}
       <div className="pl-row">
-        <button type="button" disabled={busy || running} data-testid="pl-ai-plan"
-          title="Claude 가 카테고리·콘셉트대로 곡 제목·곡 설명(영어 키워드)·가사를 씁니다. 지금 곡 목록은 바뀝니다(만든 곡은 음악함에 남습니다)."
-          onClick={() => act(async () => {
-            if (cur.tracks.length && !window.confirm(`지금 곡 목록 ${cur.tracks.length}곡을 AI 가 새로 쓴 목록으로 바꿉니다. 이미 만든 곡 파일은 음악함에 그대로 남습니다. 바꿀까요?`)) return;
-            setMsg('AI 가 곡 목록을 쓰는 중입니다(1분 안팎)…');
-            const v = await api.musicPlPlan({ id: cur.id }); setCur(v); setEdit(null); setStep('songs');
-            setMsg(`곡 목록 ${v.tracks.length}곡을 받았습니다 — ③ 곡에서 고치고, 대표 곡부터 만들어 들어 보세요.`);
-          })}>✍ AI 로 곡 목록 쓰기</button>
+        <button type="button" disabled={busy || running} data-testid="pl-ai-ask"
+          title={'공식 Claude·Codex 앱(내 구독)에 붙여 넣을 요청 문장을 복사합니다. AI 가 카테고리·콘셉트대로 곡 제목·곡 설명(영어 키워드)·가사를 써서 보내면 ③ 곡에 들어옵니다 — 지금 곡 목록은 바뀌지만 [↩ 이전 목록으로]로 되돌릴 수 있고, 만든 곡은 음악함에 남습니다. 곡 생성은 여기서 직접 누릅니다.'}
+          onClick={askAi}>📋 AI에게 부탁하기</button>
         <button type="button" className="ghost" disabled={busy || running} data-testid="pl-manual"
           onClick={() => { setEdit([...(cur.tracks || []), { title: '', description: '', lyrics: '', duration: cur.trackSec, seed: '' }]); setStep('songs'); }}>＋ 직접 쓰기</button>
       </div>
@@ -99,6 +132,7 @@ export default function PlaylistView({ engineState, busy, act, setMsg, play, aud
         {running && <button type="button" disabled={busy} onClick={() => act(async () => setCur(await api.musicPlStop({ id: cur.id })))} data-testid="pl-stop">■ 멈춤</button>}
         {engineState !== 'ready' && !running && <span className="mu-note">엔진이 준비되면 만들 수 있습니다(위 [엔진 켜기]).</span>}
       </div>
+      {fromBar}
       {running && <p className="mu-note" data-testid="pl-wait">{cur.wait || '한 곡씩 차례로 만드는 중 — 다른 탭으로 가도 계속됩니다.'}</p>}
       {dirty && <div className="pl-row pl-dirty">
         <span>고친 곡 목록이 아직 저장되지 않았습니다.</span>

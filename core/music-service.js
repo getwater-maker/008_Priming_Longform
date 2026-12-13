@@ -426,7 +426,8 @@ class MusicService {
     const total = tracks.reduce((a, t) => a + (t.song && this._good(t.song) ? Number(t.song.seconds) || 0 : 0), 0);
     const target = tracks.reduce((a, t) => a + (Number(t.duration) || 0), 0);
     const cat = PC.byId(pl.category);
-    return { ...pl, tracks, total, target, done: tracks.filter((t) => t.state === 'done').length, catName: cat ? cat.name : '', wait: pl.run && pl.run.active ? this.plWait : '' };
+    const { prevPlan, ...rest } = pl;   // 되돌리기용 옛 목록은 화면에 통째로 보내지 않는다
+    return { ...rest, canRestore: !!prevPlan, prevCount: prevPlan ? prevPlan.tracks.length : 0, tracks, total, target, done: tracks.filter((t) => t.state === 'done').length, catName: cat ? cat.name : '', wait: pl.run && pl.run.active ? this.plWait : '' };
   }
   plList() {
     return [...this.pls.values()].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
@@ -468,16 +469,70 @@ class MusicService {
     this.plPersist(pl);
     return this.plView(id);
   }
-  /** AI 제작안 적용(곡 목록을 통째로 바꾼다 — 만든 곡은 음악함에 그대로 남는다) */
-  plApplyPlan(id, plan) {
+  /** AI 제작안 적용(곡 목록을 통째로 바꾼다 — 만든 곡은 음악함에 그대로 남는다).
+   *  덮기 전 곡 목록·콘셉트는 prevPlan 에 남긴다(화면 [↩ 이전 목록으로] = plRestorePlan) · from = {source, name, key} → planFrom(출처 표시) */
+  plApplyPlan(id, plan, from = null) {
     const pl = this.plGetRaw(id);
-    if (pl.run && pl.run.active) throw new Error('곡을 만드는 중에는 곡 목록을 바꿀 수 없습니다.');
+    if (pl.run && pl.run.active) throw new Error('곡을 만드는 중에는 곡 목록을 바꿀 수 없습니다 — 앱에서 [멈춤] 뒤에 보내 주세요.');
+    const src = normSource(from && from.source);
+    const key = from && from.key ? String(from.key) : '';
+    if (key && !KEY_RE.test(key)) throw new Error('requestKey 는 영문·숫자·._:- 6~80자입니다.');
+    const fullKey = key ? src + ':' + key : '';
+    // 같은 요청이 두 번 오면(통신 재시도) 한 번만 — 다시 덮으면 되돌릴 옛 목록이 AI 목록으로 바뀌어 버린다
+    const sig = (ts) => JSON.stringify(ts.map((t) => [t.title, t.description, t.lyrics || '', Number(t.duration)]));
+    if (from && ((fullKey && pl.planFrom && pl.planFrom.key === fullKey) || (pl.planFrom && pl.planFrom.source === src && sig(pl.tracks) === sig(plan.tracks) && (!plan.concept || plan.concept === pl.concept)))) {
+      return { ...this.plView(id), duplicate: true };
+    }
+    pl.prevPlan = { concept: pl.concept, tracks: JSON.parse(JSON.stringify(pl.tracks)), planFrom: pl.planFrom || null, at: new Date().toISOString() };
     if (plan.concept) pl.concept = plan.concept;
+    pl.planFrom = from ? { source: src, name: String(from.name || '').slice(0, 40), label: SOURCE_LABEL[src] || src, key: fullKey, at: new Date().toISOString(), count: plan.tracks.length } : null;
     pl.tracks = [];
     this.plPersist(pl);
     const v = this.plSave(id, { tracks: plan.tracks });
-    this.note(`AI 곡 목록: ${pl.title} · ${plan.tracks.length}곡`); this.persist();
+    this.note(`${from ? '[' + (SOURCE_LABEL[src] || src) + '] ' : ''}AI 곡 목록: ${pl.title} · ${plan.tracks.length}곡`); this.persist();
     return v;
+  }
+  /** AI 가 덮기 전 곡 목록·콘셉트로 되돌린다(곡 칸 열쇠·만든 곡을 그대로 이어받는다 · 한 번) */
+  plRestorePlan(id) {
+    const pl = this.plGetRaw(id);
+    if (pl.run && pl.run.active) throw new Error('곡을 만드는 중에는 되돌릴 수 없습니다 — [멈춤] 뒤에 하세요.');
+    const p = pl.prevPlan;
+    if (!p) throw new Error('되돌릴 이전 곡 목록이 없습니다.');
+    pl.concept = p.concept || ''; pl.tracks = Array.isArray(p.tracks) ? p.tracks : []; pl.planFrom = p.planFrom || null; pl.prevPlan = null;
+    this.plPersist(pl);
+    this.note(`곡 목록 되돌림: ${pl.title} · ${pl.tracks.length}곡`); this.persist();
+    return this.plView(id);
+  }
+  /** 🤖 MCP 「플리 양식 읽기」 — id 가 없으면 가장 최근에 고친 플리 · 곡 목록을 쓸 때 지킬 규칙을 함께 준다(읽기만) */
+  plForm(id) {
+    const all = [...this.pls.values()].sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)));
+    if (!all.length) return { found: false, summary: '아직 플리가 없습니다 — 앱 🎵 음악 탭 → [플리]에서 카테고리를 골라 플리를 먼저 만들어 달라고 사용자에게 말해 주세요.' };
+    const pl = id ? this.plGetRaw(id) : all[0];
+    const q = PP.buildAsk({ category: pl.category, concept: pl.concept, count: pl.count, trackSec: pl.trackSec, vocal: pl.vocal, title: pl.title });
+    const c = q.form.cat;
+    return {
+      found: true, id: pl.id, title: pl.title,
+      category: { id: c.id, name: c.name, desc: c.desc, music: c.music, rules: c.rules || '' },
+      concept: pl.concept || '', count: pl.count, trackSec: pl.trackSec, vocal: q.form.vocal, vocalLabel: PC.VOCAL_LABEL[q.form.vocal] || q.form.vocal,
+      tracksNow: pl.tracks.length, running: !!(pl.run && pl.run.active),
+      request: q.text, rules: PP.RULES,
+      send: `music_playlist_plan 에 id="${pl.id}", requestKey(새 고유값), concept(한두 문장 한국어), tracks=[{title, description, lyrics, duration}] 로 ${pl.count}곡을 보낸다. ${q.form.vocal === 'bgm' ? '연주곡 플리 — lyrics 는 빈 문자열.' : q.form.vocal === 'vocal' ? '보컬곡 플리 — 곡마다 lyrics 필수.' : '보컬곡은 lyrics, 연주곡은 빈 문자열.'} 곡 생성은 하지 않는다(사용자가 앱에서 한다).`,
+      others: all.filter((p) => p.id !== pl.id).slice(0, 10).map((p) => ({ id: p.id, title: p.title, category: p.category, tracks: p.tracks.length })),
+      summary: `플리 「${pl.title}」 · ${c.id}. ${c.name} · ${pl.count}곡 × 약 ${pl.trackSec}초 · ${PC.VOCAL_LABEL[q.form.vocal] || q.form.vocal}${pl.tracks.length ? ` · 지금 곡 ${pl.tracks.length}곡(보내면 바뀌고, 사용자가 앱에서 되돌릴 수 있다)` : ''}${pl.run && pl.run.active ? ' · ⛔ 지금 곡을 만드는 중이라 곡 목록을 보낼 수 없다' : ''}`,
+    };
+  }
+  /** 🤖 MCP 「곡 목록 보내기」 — 검증(parsePlan·normTrack·실존 가수 흉내 거절)을 거쳐 적용 · 곡은 만들지 않는다 */
+  plPlanFromAi(id, a = {}, from = {}) {
+    if (!id) throw new Error('id 가 필요합니다 — music_playlist_form 이 돌려준 id 를 넣어 주세요.');
+    const pl = this.plGetRaw(id);
+    const form = { category: pl.category, concept: pl.concept, count: pl.count, trackSec: pl.trackSec, vocal: pl.vocal, title: pl.title };
+    const plan = PP.parsePlan({ concept: a.concept, tracks: a.tracks }, form);
+    const v = this.plApplyPlan(id, plan, { source: from.source, name: from.name, key: a.requestKey });
+    return {
+      id: v.id, title: v.title, duplicate: !!v.duplicate, count: v.tracks.length, canRestore: v.canRestore,
+      tracks: v.tracks.map((t, i) => ({ no: i + 1, title: t.title, duration: t.duration, kind: t.lyrics ? 'vocal' : 'bgm' })),
+      summary: `${v.duplicate ? '같은 곡 목록이 이미 들어가 있습니다(다시 넣지 않음)' : `플리 「${v.title}」에 곡 ${v.tracks.length}곡을 넣었습니다`} — 앱 ③ 곡에 출처와 함께 보입니다. 곡 생성은 사용자가 앱에서 [🎵 대표 곡 만들기]를 눌러 합니다.`,
+    };
   }
   /** 줄 시작 — which = 'sample'(대표 곡: 아직 없는 앞 2곡) · 'rest'(아직 없는 곡 전부) · {key, redo}(한 곡 · redo = 새 버전) */
   plRun(id, which) {

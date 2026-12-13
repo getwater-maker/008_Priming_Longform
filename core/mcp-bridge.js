@@ -18,7 +18,7 @@ const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 
-const MAX_LINE = 64 * 1024;       // 요청 한 줄 상한(이보다 크면 끊는다)
+const MAX_LINE = 256 * 1024;      // 요청 한 줄 상한(이보다 크면 끊는다 · v1.0.85 64K→256K — 플리 곡 목록 30곡 가사가 64K 를 넘을 수 있다)
 const CALL_TIMEOUT_MS = 20000;    // 중계가 앱 답을 기다리는 최대 시간
 
 function _userTag() {

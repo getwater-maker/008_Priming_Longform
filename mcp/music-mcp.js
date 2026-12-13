@@ -10,6 +10,7 @@
  *   통로 = core/mcp-bridge 의 'music' 종류(롱폼 도구와 따로 — 나중에 회원판에 음악 도구만 실을 수 있게).
  *   ⛔ 롱폼 만들기·업로드·설정 바꾸기 도구를 여기에 두지 않는다 · ⛔ 대화 전문을 앱에 보내지 않는다(요청 칸 값만).
  *   ⛔ 긴 생성 동안 연결을 붙잡지 않는다 — music_create 는 곧바로 jobId 를 돌려주고 music_job 으로 나중에 본다.
+ *   🎵 플리(v1.0.85) = music_playlist_form(양식·규칙 읽기) · music_playlist_plan(곡 목록 보내기 — 앱이 검사 · 출처 · 되돌리기) — ⛔ 플리 곡 생성(plRun)은 넣지 않는다(사람이 앱에서 누른다).
  *   출처: 실행 인자 `--client claude|codex`(설정 예시에 넣는다) > initialize 의 clientInfo.name.
  *   MCP 프로토콜(JSON-RPC 2.0 · 줄 단위)은 npm SDK 없이 직접 짠다 · ⛔ stdout 에는 JSON-RPC 만.
  *   시험용: PM_MUSIC_MCP_PIPE · PM_MUSIC_MCP_TOKEN_FILE
@@ -82,8 +83,40 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { jobId: str('멈출 곡의 jobId') }, required: ['jobId'], additionalProperties: false },
     write: true, destructive: true,
   },
+  {
+    name: 'music_playlist_form',
+    description: '플리(여러 곡을 이어 붙인 플레이리스트 영상)의 곡 목록을 쓰기 전에 그 플리의 양식을 읽는다: 카테고리(번호·이름·설명·음악 방향·카테고리 규칙), 콘셉트, 곡 수, 곡 길이(초), 보컬 여부(보컬곡·연주곡·섞기), 지금 들어 있는 곡 수, 그리고 곡 목록을 쓸 때 지킬 규칙(rules)과 보내는 법(send). id 를 주지 않으면 가장 최근에 고친 플리를 읽고 다른 플리 목록(others)도 준다. 읽기만 한다.',
+    inputSchema: { type: 'object', properties: { id: str('플리 id(사용자가 붙여 넣은 요청 문장에 있다 · 비우면 가장 최근 플리)') }, additionalProperties: false },
+  },
+  {
+    name: 'music_playlist_plan',
+    description: 'music_playlist_form 의 규칙대로 쓴 곡 목록을 그 플리에 넣는다. 앱이 검사한다(곡 수·길이·가사·실존 가수·곡 흉내 표현은 거절). 넣으면 앱 화면 ③ 곡에 출처(Claude·Codex)와 함께 보이고, 사용자는 이전 목록으로 되돌릴 수 있다. 곡을 만들지는 않는다 — 생성은 사용자가 앱에서 버튼으로 한다(music_create 로 플리 곡을 만들지 않는다). 사용자가 곡 목록을 부탁했을 때만 부른다. requestKey 는 보낼 때마다 새 고유값, 통신 재시도는 같은 값.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: str('music_playlist_form 이 돌려준 플리 id'),
+        requestKey: str('이번 보내기의 고유값(영문·숫자·._:- 6~80자) · 재시도는 같은 값'),
+        concept: str('플리 콘셉트 한두 문장(한국어)'),
+        tracks: {
+          type: 'array', minItems: 1, maxItems: 30, description: '곡 목록(양식의 곡 수만큼 · 더 많으면 잘린다)',
+          items: {
+            type: 'object',
+            properties: {
+              title: str('짧은 한국어 곡 제목(15자 안팎 · 서로 겹치지 않게)'),
+              description: str('영어 키워드 한 줄: 장르, 악기, 분위기, 목소리(보컬곡), BPM'),
+              lyrics: str('새로 쓴 한국어 가사 + [Verse] [Chorus] [Bridge] 태그 · 연주곡은 빈 문자열'),
+              duration: { type: 'integer', minimum: 10, maximum: 600, description: '길이(초)' },
+            },
+            required: ['title', 'description', 'duration'], additionalProperties: false,
+          },
+        },
+      },
+      required: ['id', 'requestKey', 'tracks'], additionalProperties: false,
+    },
+    write: true,
+  },
 ];
-const METHOD = { music_status: 'status', music_project: 'project', music_create: 'create', music_job: 'job', music_list: 'list', music_stop: 'stop' };
+const METHOD = { music_status: 'status', music_project: 'project', music_create: 'create', music_job: 'job', music_list: 'list', music_stop: 'stop', music_playlist_form: 'playlistForm', music_playlist_plan: 'playlistPlan' };
 
 async function viaApp(method, params) {
   const r = await BR.call(method, { ...(params || {}), client: clientName() }, { kind: 'music', timeoutMs: method === 'create' ? 45000 : 20000 });
@@ -112,7 +145,7 @@ async function handle(msg) {
         protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: SERVER_NAME, title: '프라이밍 롱폼 음악', version: appVersion() },
-        instructions: '프라이밍 롱폼 🎵 음악 도구입니다. 대화는 이 앱에서 하고, 곡 생성은 사용자의 PC 에 있는 ACE Music(로컬 · 무료)이 합니다 — 유료 음악 API 는 쓰지 않습니다. 순서: music_status 로 엔진이 「준비됨」인지 본다 → (필요하면 music_project 로 영상 제목·길이를 본다) → 사용자가 원하는 곡을 music_create 로 요청(requestKey 는 요청마다 새 고유값 · 재시도는 같은 값) → music_job 으로 진행을 본다(긴 생성 동안 기다리며 붙잡지 말고 간격을 두고 조회). 완성 곡은 앱의 🎵 음악 탭에 출처와 함께 보이고 거기서 재생·저장한다. 사용자가 요청하지 않은 생성·재생성은 하지 않는다. 실존 가수 목소리 흉내·남의 곡 베끼기·커버는 하지 않는다. 만든 곡으로 다른 AI 모델을 학습시키지 않는다. 시각은 KST 입니다.',
+        instructions: '프라이밍 롱폼 🎵 음악 도구입니다. 대화는 이 앱에서 하고, 곡 생성은 사용자의 PC 에 있는 ACE Music(로컬 · 무료)이 합니다 — 유료 음악 API 는 쓰지 않습니다. 순서: music_status 로 엔진이 「준비됨」인지 본다 → (필요하면 music_project 로 영상 제목·길이를 본다) → 사용자가 원하는 곡을 music_create 로 요청(requestKey 는 요청마다 새 고유값 · 재시도는 같은 값) → music_job 으로 진행을 본다(긴 생성 동안 기다리며 붙잡지 말고 간격을 두고 조회). 완성 곡은 앱의 🎵 음악 탭에 출처와 함께 보이고 거기서 재생·저장한다. 플리 곡 목록을 부탁받으면 music_playlist_form 으로 양식·규칙을 읽고 규칙대로 쓴 목록을 music_playlist_plan 으로 보낸다 — 플리 곡은 만들지 않는다(사용자가 앱에서 버튼으로 만든다). 사용자가 요청하지 않은 생성·재생성은 하지 않는다. 실존 가수 목소리 흉내·남의 곡 베끼기·커버는 하지 않는다. 만든 곡으로 다른 AI 모델을 학습시키지 않는다. 시각은 KST 입니다.',
       });
     }
     case 'ping': return isNote ? undefined : reply(id, {});

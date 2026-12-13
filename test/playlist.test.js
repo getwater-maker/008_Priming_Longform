@@ -7,7 +7,8 @@
  *   [4] 끊기면 이어서 — 엔진이 꺼지면 기다리고(까닭 표시) · 다시 켜져 곡을 잃었으면 그 곡부터 다시 · 두 번 실패하면 넘어간다
  *   [5] 멈춤 · GPU 바쁨 · 새 버전(↻ 다시) · 다시 열면 그대로
  *   [6] 스킬 플리 가져오기 — 본편 순서 · 곡 파일 복사(원본 불변) · 같은 폴더 두 번 거절 · 가져온 곡은 원본 형식으로만
- *   [7] 정적 — Claude 쓰임 이름 · 판 등록 · 화면 연결
+ *   [7] 정적 — 음악 탭 경로에 유료 Claude API 없음(v1.0.85) · 판 등록 · 화면 연결
+ *   [8] AI 곡 목록(MCP · v1.0.85) — 양식 · 보내기(검증·흉내 거절) · 출처 · 같은 요청 한 번 · 되돌리기 · 줄이 돌면 거절
  */
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
@@ -220,10 +221,88 @@ async function drain(svc, max = 40) { for (let i = 0; i < max; i++) { const r = 
     ok(r.tracks[0].title === '한양 달밤' && r.tracks[3].title === '북소리 진군', '본편 순서(4번째 = 북소리 진군)');
   }
 
+  console.log('\n[8] AI 곡 목록(MCP)');
+  {
+    const E8 = fakeEngine();
+    const s8 = new MusicService({ home: fs.mkdtempSync(path.join(os.tmpdir(), 'pm-pl8-')), fetchImpl: E8.fetch, gpuBusy: () => null });
+    ok(s8.plForm().found === false && /플리를 먼저/.test(s8.plForm().summary), '플리가 없으면 양식 대신 안내');
+    const a = s8.plCreate({ category: 6 }); s8.plSave(a.id, { concept: '비 오는 밤 창가', count: 2, trackSec: 40, vocal: 'bgm' });
+    await new Promise((r) => setTimeout(r, 5));
+    const b = s8.plCreate({ category: 15 });
+    const fm = s8.plForm(a.id);
+    ok(fm.found && fm.id === a.id && fm.category.id === 6 && fm.category.name === '감성 카페' && fm.concept === '비 오는 밤 창가' && fm.count === 2 && fm.trackSec === 40 && fm.vocal === 'bgm', '양식 = 카테고리·콘셉트·곡 수·길이·보컬');
+    ok(fm.rules.length >= 5 && fm.rules.some((r) => /실존 가수/.test(r)) && /2곡 · 곡마다 약 40초/.test(fm.request) && /lyrics 는 빈 문자열/.test(fm.send), '양식에 규칙(실존 가수 금지 등)·요청·보내는 법');
+    ok(s8.plForm().id === b.id && s8.plForm().others.some((o) => o.id === a.id), 'id 없으면 가장 최근 플리 + 다른 플리 목록');
+    // 손으로 쓴 옛 목록(1곡) → 곡 하나 만들어 둔다
+    s8.plSave(a.id, { tracks: [{ title: '내 곡', description: 'acoustic, 85 BPM', lyrics: '', duration: 30 }] });
+    s8.plRun(a.id, 'rest'); await drain(s8);
+    const mine = s8.plView(a.id).tracks[0];
+    ok(mine.state === 'done' && !!mine.songId, '손으로 쓴 곡 하나 완료');
+    const T = [{ title: '빗소리', description: 'lofi jazz, soft piano, 80 BPM', lyrics: '가사', duration: 40 }, { title: '창가', description: 'ambient guitar, 70 BPM', lyrics: '', duration: 40 }, { title: '셋째', description: 'x, 60 BPM', duration: 40 }];
+    ok(/실존 가수·곡 흉내/.test(thr(() => s8.plPlanFromAi(a.id, { requestKey: 'k-copy-01', tracks: [{ title: 'x', description: 'in the style of Someone, piano', duration: 40 }] }, { source: 'claude' }))), '실존 가수 흉내 표현 → 거절');
+    ok(/requestKey/.test(thr(() => s8.plPlanFromAi(a.id, { requestKey: 'a b', tracks: T }, { source: 'claude' }))), '잘못된 requestKey 거절');
+    ok(/id 가 필요/.test(thr(() => s8.plPlanFromAi('', { requestKey: 'k-0000001', tracks: T }, { source: 'claude' }))) && /없는 플리/.test(thr(() => s8.plPlanFromAi('nope', { requestKey: 'k-0000001', tracks: T }, { source: 'claude' }))), 'id 없음·없는 플리 거절');
+    ok(s8.plView(a.id).tracks.length === 1 && !s8.plView(a.id).planFrom, '거절된 보내기는 곡 목록을 바꾸지 않는다');
+    const r1 = s8.plPlanFromAi(a.id, { requestKey: 'k-claude-0001', concept: '새 콘셉트', tracks: T }, { source: 'claude', name: 'claude-code' });
+    let va = s8.plView(a.id);
+    ok(!r1.duplicate && r1.count === 2 && r1.tracks.every((t) => t.kind === 'bgm') && va.tracks[0].lyrics === '', '곡 수만큼 자르고 · 연주곡 플리면 가사를 비운다');
+    ok(va.planFrom && va.planFrom.source === 'claude' && va.planFrom.label === 'Claude' && va.planFrom.count === 2 && va.concept === '새 콘셉트' && va.canRestore && va.prevCount === 1, '출처 Claude · 콘셉트 · 되돌리기 가능(옛 1곡)');
+    ok(!('prevPlan' in va) && va.tracks.every((t) => !t.songId), '화면 값에 옛 목록 통째 없음 · 새 칸은 곡 없음');
+    ok(s8.history.some((h) => /\[Claude\] AI 곡 목록/.test(h.text)), '기록 줄에 출처');
+    ok(E8.posts.length === 1, '곡 목록을 보내도 곡은 만들지 않는다(엔진 요청 그대로 1번)');
+    const r2 = s8.plPlanFromAi(a.id, { requestKey: 'k-claude-0001', concept: '새 콘셉트', tracks: T }, { source: 'claude' });
+    const r3 = s8.plPlanFromAi(a.id, { requestKey: 'k-claude-0002', concept: '새 콘셉트', tracks: T }, { source: 'claude' });
+    ok(r2.duplicate && r3.duplicate && s8.plView(a.id).prevCount === 1, '같은 키·같은 내용 다시 → 한 번만(되돌릴 옛 목록이 지켜진다)');
+    const r4 = s8.plPlanFromAi(a.id, { requestKey: 'k-codex-00001', tracks: [T[1], T[0]] }, { source: 'codex' });
+    va = s8.plView(a.id);
+    ok(!r4.duplicate && va.planFrom.label === 'Codex' && va.prevCount === 2 && va.concept === '새 콘셉트', 'Codex 가 다시 보내면 덮고(콘셉트 없으면 그대로) 옛 목록 = Claude 목록');
+    va = s8.plRestorePlan(a.id);
+    ok(va.planFrom && va.planFrom.label === 'Claude' && va.tracks.length === 2 && !va.canRestore, '되돌리기 → Claude 목록 · 한 번만');
+    ok(/되돌릴 이전 곡 목록이 없습니다/.test(thr(() => s8.plRestorePlan(a.id))), '두 번째 되돌리기 거절');
+    // 손으로 쓴 곡까지 되돌리기 — 곡 칸 열쇠·만든 곡 이어받기
+    const c = s8.plCreate({ category: 1 }); s8.plSave(c.id, { count: 1, trackSec: 30, vocal: 'bgm', tracks: [{ title: '원래', description: 'piano, 60 BPM', duration: 30 }] });
+    s8.plRun(c.id, 'rest'); await drain(s8);
+    const before = s8.plView(c.id).tracks[0];
+    s8.plPlanFromAi(c.id, { requestKey: 'k-claude-0003', tracks: [{ title: '새것', description: 'drums, 100 BPM', duration: 30 }] }, { source: 'claude' });
+    const back = s8.plRestorePlan(c.id).tracks[0];
+    ok(back.key === before.key && back.songId === before.songId && back.state === 'done' && back.title === '원래', '되돌리면 곡 칸 열쇠·만든 곡이 그대로');
+    // 줄이 도는 동안 거절
+    s8.plPlanFromAi(c.id, { requestKey: 'k-claude-0004', tracks: [{ title: '줄', description: 'bass, 90 BPM', duration: 30 }] }, { source: 'claude' });
+    s8.plRun(c.id, 'rest');
+    ok(/만드는 중/.test(thr(() => s8.plPlanFromAi(c.id, { requestKey: 'k-claude-0005', tracks: [{ title: 'y', description: 'z, 1 BPM', duration: 30 }] }, { source: 'claude' }))) && /만드는 중/.test(thr(() => s8.plRestorePlan(c.id))), '곡을 만드는 동안 보내기·되돌리기 거절');
+    await drain(s8);
+    // 다시 열어도(디스크) 출처·되돌리기 유지
+    const s9 = new MusicService({ home: s8.home, fetchImpl: E8.fetch, gpuBusy: () => null });
+    const v9 = s9.plView(c.id);
+    ok(v9.planFrom && v9.planFrom.label === 'Claude' && v9.canRestore, '다시 열어도 출처·되돌리기 그대로');
+    fs.rmSync(s8.home, { recursive: true, force: true });
+  }
+  {
+    const t = PP.askText({ id: 'plabc123', title: '감성 카페', count: 10 });
+    ok(/「감성 카페」\(id: plabc123\)/.test(t) && /music_playlist_form\(id: plabc123\)/.test(t) && /10곡을/.test(t) && /music_playlist_plan/.test(t) && /music_create\)은 하지 마/.test(t), '복사용 요청 문장 = 플리 이름·id·곡 수 · 양식 → 보내기 · 곡 생성 금지');
+  }
+
   console.log('\n[7] 정적');
-  const CA = require('../core/claude-api');
   const MAIN = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
-  ok(!!CA.USES.playlist && /use: 'playlist'/.test(MAIN), 'Claude 쓰임 이름 playlist(모델 고르기 · 비용 로그)');
+  {   // 🔑 음악 탭 경로에 유료 Claude API(api.anthropic.com · core/claude-api) 호출이 없다(v1.0.85 · 로이 2026-12-13)
+    const files = ['core/music-service.js', 'core/music-phase.js', 'core/playlist-categories.js', 'core/playlist-plan.js', 'core/music-ai-connect.js', 'mcp/music-mcp.js', 'renderer/src/MusicView.jsx', 'renderer/src/PlaylistView.jsx', 'renderer/src/MusicAiConnect.jsx'];
+    const strip = (t) => t.replace(/^\s*(\/\/|\*|\/\*).*$/gm, '');
+    const PAID = /anthropic\.com|claude-api|CA\.ask|musicPlPlan|music-pl-plan/;
+    const hit = files.filter((p) => PAID.test(strip(fs.readFileSync(path.join(ROOT, p), 'utf8'))));
+    ok(!hit.length, '음악 모듈·화면에 유료 Claude API 길 없음' + (hit.length ? ' — ' + hit.join(', ') : ''));
+    // main 의 음악 IPC 처리기 · 음악 MCP 처리기 몸통
+    // 처리기 하나 = 「ipcMain.handle('music-…」부터 다음 맨 앞 줄(ipcMain·function·const·//)까지
+    const blocksOf = (txt) => txt.split(/\n(?=ipcMain\.|function |async function |const |let |\/\/)/).filter((c) => /^ipcMain\.handle\('music-/.test(c));
+    const blocks = blocksOf(MAIN);
+    const mcpBlock = (MAIN.match(/const MUSIC_MCP_METHODS = \{[\s\S]*?\n\};/) || [''])[0];
+    ok(blocks.length >= 15 && /playlistPlan/.test(mcpBlock), 'main 음악 처리기 ' + blocks.length + '개 · MCP 표를 찾았다');
+    const isPaid = (b) => /CA\.|claude-api|anthropic/.test(b);
+    const bad8 = blocks.concat(mcpBlock).filter(isPaid);
+    ok(!bad8.length, 'main 음악 처리기·음악 MCP 에 claude-api 호출 없음' + (bad8.length ? ' — ' + bad8.map((b) => b.slice(0, 40)).join(' | ') : ''));
+    ok(!/'music-pl-plan'/.test(MAIN) && /'music-pl-restore'/.test(MAIN), '옛 「AI 로 곡 목록 쓰기」(유료 API) 처리기 없음 · 되돌리기 처리기 있음');
+    const old = "ipcMain.handle('music-pl-plan', async (_e, a = {}) => {\n  const CA = require('./core/claude-api');\n  await CA.ask({ use: 'playlist' });\n});\n";
+    ok(blocksOf(old).filter(isPaid).length === 1, '판정력 — 옛 처리기 꼴은 걸린다');
+  }
   const ED = require('../core/edition');
   ok(ED.channelFeature('music-pl-run') === 'music' && ED.FEATURES.music.files.includes('core/playlist-plan.js') && ED.FEATURES.music.files.includes('core/playlist-categories.js'), '판 등록 — 플리 IPC·모듈 = music(로이판)');
   const MV = fs.readFileSync(path.join(ROOT, 'renderer/src/MusicView.jsx'), 'utf8');
