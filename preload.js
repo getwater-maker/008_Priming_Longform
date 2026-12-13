@@ -4,6 +4,23 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  // 🎵 음악 탭(v1.0.81 · core/music-service — 영상·출판과 따로 저장)
+  musicSettings: () => ipcRenderer.invoke('music-settings'),
+  musicConfigure: (a) => ipcRenderer.invoke('music-configure', a),
+  musicPickEngine: () => ipcRenderer.invoke('music-pick-engine'),
+  musicStatus: () => ipcRenderer.invoke('music-status'),
+  musicEngineStart: () => ipcRenderer.invoke('music-engine-start'),
+  musicEngineStop: () => ipcRenderer.invoke('music-engine-stop'),
+  musicList: () => ipcRenderer.invoke('music-list'),
+  musicCreate: (a) => ipcRenderer.invoke('music-create', a),
+  musicStop: (a) => ipcRenderer.invoke('music-stop', a),
+  musicPlay: (a) => ipcRenderer.invoke('music-play', a),
+  musicSave: (a) => ipcRenderer.invoke('music-save', a),
+  musicFolder: () => ipcRenderer.invoke('music-folder'),
+  musicLink: (kind) => ipcRenderer.invoke('music-link', kind),
+  musicDraftGet: () => ipcRenderer.invoke('music-draft-get'),
+  musicDraftSave: (d) => ipcRenderer.invoke('music-draft-save', d),
+  onMusicChanged: (cb) => { const h = () => cb(); ipcRenderer.on('music-changed', h); return () => ipcRenderer.removeListener('music-changed', h); },
   isSmoke: !!(typeof process !== 'undefined' && process.env && process.env.PM_UI_SMOKE),   // 🧪 E2E 실행 여부(TTS 없는 재생 멈춤 규칙을 기본 끄는 데 쓴다 — 켤 땐 localStorage pm.stopNoTts=1)
   isLab: !!(typeof process !== 'undefined' && process.env && process.env.PM_LAB),   // 🧪 Priming Lab(복제본) — 헤더 이름 표시
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),

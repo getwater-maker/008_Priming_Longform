@@ -13369,6 +13369,9 @@ ipcMain.handle('generate-prompts-api', async (_e, args = {}) => {
 
 // 모드 전환 — 모드별로 보관된 대본을 활성화(재파싱·초기화 없음). 롱폼/출판 대본은 독립.
 ipcMain.handle('set-mode', (_e, args = {}) => {
+  // 🎵 음악 = 세계가 아니다(자기 저장소 core/music-service) — 롱폼·출판 세계와 큐를 그대로 두고 화면만 바꾼다(v1.0.81).
+  //   ⛔ normMode 로 보내지 않는다(롱폼으로 되돌아간다) · ⛔ storeActive/WORLD.setView 를 부르지 않는다(돌던 대본이 바뀐다)
+  if (args.mode === 'music') { log('↔ 모드 전환: music (음악 — 영상·출판 작업은 그대로)'); return { music: true, queue: queueDTO() }; }
   storeActive();                 // 지금 보던 세계의 작업물 보관
   const nm = normMode(args.mode);
   WORLD.setView(nm);             // 이 순간부터 화면을 따르는 호출은 새 세계로 간다 — 돌고 있는 작업은 자기 세계에 그대로 남는다
@@ -13384,8 +13387,81 @@ ipcMain.handle('set-mode', (_e, args = {}) => {
 //   ⚠ 이 함수는 tts-build·tts-group·runMakeAllCore 가 부른다 — 지우면 셋이 런타임 즉사(2026-08-20 계열 사고).
 function gpuBusyReason() {
   if (S.voiceDesignActive) return '보이스디자인';
+  if (_music && _music.activeCount()) return '음악 생성';   // 🎵 v1.0.81 — 음악 엔진이 그래픽 메모리를 쓰는 동안 음성·제작을 막는다
   return null;
 }
+
+// ── 🎵 음악(v1.0.81 · 1~2단계: 화면·저장 + 이 PC 의 ACE Music V1 Flash) ───────────────────
+//   규칙·저장 = core/music-service 한 곳(영상·출판 세계·큐·작업본과 섞지 않는다) · 단계 이름 = core/music-phase
+//   🔴 GPU: 이 PC 의 음성·그림(localGpu·tts 레인)·보이스디자인이 돌면 음악 요청을 거절하고, 음악이 도는 동안은 gpuBusyReason 이 음성·제작을 막는다.
+//   ⛔ 커버(참고곡 = SheetSage2 CC BY-NC) 없음 · ⛔ 원격(메인 PC)·MCP 는 다음 단계 · 바깥 링크는 openLink 만.
+let _music = null;
+let _musicTimer = null;
+function musicSvc() {
+  if (_music) return _music;
+  const { MusicService } = require('./core/music-service');
+  const aceHome = (() => { try { return require('./core/studio-env').ACE_MUSIC_HOME || ''; } catch (_) { return ''; } })();
+  _music = new MusicService({
+    log,
+    defaultEnginePath: process.env.PM_MUSIC_HOME ? '' : aceHome,   // 🧪 시험은 진짜 엔진을 켜지 않는다
+    gpuBusy: () => {
+      if (S.voiceDesignActive) return '보이스디자인';
+      if (_lanePending.localGpu > 0 || _lanePending.tts > 0) return '음성·그림 만들기';
+      return null;
+    },
+    spawnEngine: (ps1) => {
+      if (process.env.PM_UI_SMOKE) throw new Error('시험 실행에서는 엔진을 켜지 않습니다');
+      const { spawn } = require('child_process');
+      const ch = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1], { detached: true, windowsHide: true, stdio: 'ignore' });
+      ch.on('error', (e) => log('🎵 음악 엔진 켜기 실패: ' + e.message));
+      ch.unref();
+      log('🎵 음악 엔진 켜는 중 — 모델을 올리는 데 몇 분 걸립니다');
+    },
+  });
+  if (_music.activeCount()) musicKick();   // 지난번에 만들던 곡 — 이어서 받는다
+  return _music;
+}
+// 만드는 곡이 있는 동안만 3초마다 훑는다(탭을 보지 않아도 받기까지 끝난다) · 끝나면 화면에 알린다
+function musicKick() {
+  if (_musicTimer) return;
+  const tick = async () => {
+    _musicTimer = null;
+    let r = { active: 0 };
+    try { r = await musicSvc().poll(); } catch (e) { log('🎵 음악 진행 확인 실패: ' + e.message); r.active = musicSvc().activeCount(); }
+    if (r.changed) { try { win && !win.isDestroyed() && win.webContents.send('music-changed'); } catch (_) {} }
+    if (r.active) _musicTimer = setTimeout(tick, 3000);
+  };
+  _musicTimer = setTimeout(tick, 1500);
+}
+ipcMain.handle('music-settings', () => musicSvc().settings());
+ipcMain.handle('music-configure', (_e, a = {}) => musicSvc().saveSettings(a));
+ipcMain.handle('music-pick-engine', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'ACE Music 폴더(start.ps1 이 있는 곳)', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return musicSvc().settings();
+  return musicSvc().saveSettings({ enginePath: r.filePaths[0] });
+});
+ipcMain.handle('music-status', () => musicSvc().status());
+ipcMain.handle('music-engine-start', () => musicSvc().engineStart());
+ipcMain.handle('music-engine-stop', () => musicSvc().engineStop());
+ipcMain.handle('music-list', () => { const m = musicSvc(); if (m.activeCount()) musicKick(); return m.list(); });
+ipcMain.handle('music-create', async (_e, a = {}) => { const r = await musicSvc().create(a); musicKick(); return r; });
+ipcMain.handle('music-stop', async (_e, a = {}) => { const r = await musicSvc().stop(a.id); musicKick(); return r; });
+ipcMain.handle('music-play', async (_e, a = {}) => ({ file: await musicSvc().audioFile(a.id, 'mp3') }));
+ipcMain.handle('music-save', async (_e, a = {}) => {
+  const m = musicSvc(); const s = m.get(a.id); const fmt = a.format === 'wav' ? 'wav' : 'mp3';
+  const src = await m.audioFile(a.id, fmt);
+  const name = (String(s.title || '음악').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 80) || '음악') + (s.version > 1 ? ` v${s.version}` : '');
+  const out = await dialog.showSaveDialog(win, { title: '음악 파일 저장', defaultPath: path.join(app.getPath('music'), name + '.' + fmt), filters: [{ name: fmt.toUpperCase(), extensions: [fmt] }] });
+  if (out.canceled || !out.filePath) return { canceled: true };
+  if (path.resolve(src) !== path.resolve(out.filePath)) await fs.promises.copyFile(src, out.filePath);
+  log('🎵 음악 저장: ' + path.basename(out.filePath));
+  return { file: out.filePath };
+});
+ipcMain.handle('music-folder', async () => { const dir = path.join(musicSvc().home, 'audio'); fs.mkdirSync(dir, { recursive: true }); await shell.openPath(dir); return true; });
+ipcMain.handle('music-draft-get', () => musicSvc().draftGet());
+ipcMain.handle('music-draft-save', (_e, d) => musicSvc().draftSave(d));
+// 🔗 라이선스 의무(ACE Music v1 Flash Community License §3) — 생성·재생 화면과 앱 정보에 「ACE Music」 링크 · 주소는 여기 고정
+ipcMain.handle('music-link', (_e, kind) => { openLink(kind === 'license' ? 'https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE' : 'https://acemusic.ai'); return true; });
 
 
 // ── 출판(POD) — MD 원고 → 내지·표지 PDF ─────────────────────────────

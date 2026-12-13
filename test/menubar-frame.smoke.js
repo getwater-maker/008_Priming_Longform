@@ -59,7 +59,7 @@ fs.writeFileSync(MD, ['# 메뉴줄 시험', '', '## 장', '### ① 첫 장면', 
     ok(await win.locator('.menubar button:has-text("중단")').count() === 1, '■ 중단도 메뉴 줄');
     const hit = await win.evaluate(() => { const b = document.querySelector('.menubar .cta'); const r = b.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!(h && h.closest('.cta')); });
     ok(hit, '⚡ 만들기가 실제로 눌린다(화면 안 · 가려지지 않음)');
-    ok((await win.locator('.modetoggle button').allInnerTexts()).join('|').replace(/\s/g, '').includes('롱폼') && await win.locator('.modetoggle button').count() === 3, '모드 3개');
+    ok((await win.locator('.modetoggle button').allInnerTexts()).join('|').replace(/\s/g, '').includes('롱폼') && await win.locator('.modetoggle button').count() === 4, '모드 4개(롱폼·리모션·출판·🎵 음악 — v1.0.81)');
 
     console.log('\n[4] 제작 ▸ 이미지/비디오 전환');
     await win.click('.menus button[data-menu="make"]'); await win.waitForTimeout(150);

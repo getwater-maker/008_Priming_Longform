@@ -1,0 +1,51 @@
+/* 🎵 음악 탭(v1.0.81) — 색은 styles.css :root 토큰만 */
+.music-view { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; height: 100%; box-sizing: border-box; overflow: auto; color: var(--strong); }
+.mu-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.mu-h { font-weight: 700; font-size: var(--fs-lg); }
+.mu-where { display: flex; align-items: center; gap: 6px; font-size: var(--fs-md); }
+.mu-eng { font-size: var(--fs-md); padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); }
+.mu-eng-ready { color: var(--ok); border-color: var(--ok); }
+.mu-eng-starting, .mu-eng-warming, .mu-eng-cold { color: var(--warn); border-color: var(--warn); }
+.mu-eng-off, .mu-eng-failed { color: var(--danger); border-color: var(--danger); }
+.mu-gpu { font-size: var(--fs-sm); color: var(--muted); cursor: help; }
+.mu-ace { margin-left: auto; font-size: var(--fs-md); }
+.music-view a { color: var(--accent); }
+.mu-msg { margin: 0; font-size: var(--fs-md); color: var(--base); }
+.mu-cols { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr) minmax(260px, .9fr); gap: 12px; align-items: start; flex: 1; min-height: 0; }
+.mu-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; min-width: 0; }
+.mu-card h3 { margin: 0 0 10px; font-size: var(--fs-lg); }
+.mu-card h3 small { color: var(--muted); font-weight: 400; }
+.mu-card label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: var(--fs-md); color: var(--base); }
+.mu-card input, .mu-card textarea, .mu-card select, .mu-top select { box-sizing: border-box; width: 100%; background: var(--bg); color: var(--strong); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 7px; font: inherit; }
+.mu-top select { width: auto; padding: 4px 6px; }
+.mu-card textarea { resize: vertical; }
+.mu-seg, .mu-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mu-seg button, .mu-row button { padding: 5px 12px; }
+.mu-seg button.on, .mu-row button.on { background: var(--accent); color: var(--card); border-color: var(--accent); }
+.mu-row input { width: 80px; }
+.mu-note { font-size: var(--fs-sm); color: var(--muted); margin: 6px 0; }
+.mu-err { font-size: var(--fs-sm); color: var(--danger); margin: 6px 0; overflow-wrap: anywhere; }
+.mu-go { width: 100%; padding: 9px; font-size: var(--fs-lg); margin-top: 6px; }
+.mu-title { font-weight: 700; margin-bottom: 8px; }
+.mu-steps { display: flex; gap: 4px; flex-wrap: wrap; list-style: none; padding: 0; margin: 0 0 8px; }
+.mu-steps li { font-size: var(--fs-sm); padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.mu-steps li.past { color: var(--base); }
+.mu-steps li.on { color: var(--card); background: var(--accent); border-color: var(--accent); }
+.mu-steps li.bad { background: var(--danger); border-color: var(--danger); }
+.mu-card audio { display: block; width: 100%; margin: 10px 0; }
+.mu-meta { display: grid; grid-template-columns: 44px 1fr; gap: 4px 8px; font-size: var(--fs-sm); margin: 10px 0; }
+.mu-meta dt { color: var(--muted); }
+.mu-meta dd { margin: 0; overflow-wrap: anywhere; }
+.mu-list { max-height: calc(100vh - 300px); overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.mu-song { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); cursor: pointer; }
+.mu-song.sel { border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
+.mu-song-t { font-weight: 600; overflow-wrap: anywhere; }
+.mu-song-t small, .mu-title small { color: var(--accent); }
+.mu-song-m { font-size: var(--fs-sm); color: var(--muted); }
+.mu-song-m .ph-done { color: var(--ok); } .mu-song-m .ph-failed, .mu-song-m .ph-stopped { color: var(--danger); }
+.mu-song-b { display: flex; gap: 4px; margin-top: 4px; }
+.mu-song-b button { padding: 2px 8px; font-size: var(--fs-sm); }
+.mu-ace-small { font-size: var(--fs-sm); color: var(--muted); }
+.mu-log { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: var(--fs-sm); color: var(--base); padding: 6px 12px; border-top: 1px solid var(--line); }
+.mu-log-h { font-weight: 700; }
+@media (max-width: 1100px) { .mu-cols { grid-template-columns: 1fr 1fr; } .mu-cols > .mu-card:last-child { grid-column: 1 / -1; } }

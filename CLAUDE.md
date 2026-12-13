@@ -274,6 +274,9 @@
 - 🔄 **앱 안 업데이트 단추(헤더 ⟳) = 시작 때와 같은 `light-updater.applyUpdates` 한 곳**(v0.7.9) — 작업 중(`_awake.n`)·개발 실행·새 버전 아님이면 적용하지 않고, 파일을 바꾼 뒤에만 다시 시작한다. 업데이트 방식을 바꾸면 시작 경로와 단추 경로를 함께 본다(`test:update`). 앱 이름 클릭은 고정 주소(`open-tube-site`) 하나만 연다.
 - 🌐 **바깥 링크는 main `openLink` → `core/link-opener` 한 곳**(v1.0.21 · ⚙ 설정 → 👤 계정·📺 「링크 브라우저」 = 시스템 기본 · 깔린 Chrome·Edge·ego lite(+ 프로필 `--profile-directory`) · 주소만 넘기기(클립보드 · 무인은 JSON)) — ⛔ main 에서 `shell.openExternal` 을 직접 부르지 않는다(`test:linkopen` 이 센다) · 무인 실행은 유튜브 연결 말고는 열지 않는다 · E2E 는 로이 설정 파일 대신 TEMP·`PM_LINK_SETTING`.
 
+### 🎵 음악
+- 🎵 **음악 탭(v1.0.81 · 1~2단계) = 저장·엔진 `core/music-service` 한 곳(`~/.priming-maker/music/` · ⛔ 영상·출판 세계·큐·작업본과 섞지 않는다 · main `set-mode` 의 music 분기는 세계를 바꾸지 않는다) · 단계 이름 `core/music-phase`(⛔ % 를 지어내지 않는다) · 화면 모드 정규화는 App.jsx `uiModeOf` 한 곳**(⛔ `'book' ? 'book' : 'longform'` 을 새로 쓰지 말 것) · 🔴 ACE Music 라이선스 §3 — 음악 화면·앱 정보에 「ACE Music」 링크(https://acemusic.ai · `openLink`) · ⛔ 커버(SheetSage2 CC BY-NC) 금지 · GPU = `gpuBusyReason` 「음악 생성」 + 음악 요청은 localGpu·tts 레인이 돌면 거절 · E2E 는 `PM_MUSIC_HOME` 임시 · 진짜 생성은 `music-ui.smoke.js --real` 만 · `test:music`.
+
 ### 🤖 Claude API
 - 🔌 **Claude 연결(MCP · v1.0.77) = 중계 `mcp/priming-mcp.js`(stdio · 연결 이름 `priming-longform` · 도구 `longform_*`) ↔ 앱 named pipe + 토큰(`core/mcp-bridge` 한 곳) · 앱 쪽 다리는 처리기 표 `IPC_FINAL` 의 처리기를 그대로 부른다** — ⛔ MCP 전용 실행 길·새 IPC 를 만들지 않는다 · ⛔ 네트워크 포트를 열지 않는다 · ⛔ 앱이 꺼져 있으면 켜지 않는다(「꺼져 있음」) · Claude 로 나가는 로그는 `log-scrub` · 로이판만(`FEATURES.mcp`) · 1단계는 읽기 6개만(실행은 2단계 허락 창과 함께 · 기획 `docs/기획_MCP연결_2026-12-09.md`) · E2E 는 `PM_MCP_PIPE`·`PM_MCP_TOKEN_FILE` 임시 · `test:mcp`.
 - 🤖 **MCP 2단계(v1.0.78) = 판정·허락·하루 상한은 `core/mcp-requests` 한 곳 · 실행은 받은 편지함 쪽지(`mcp-<번호>.json`) 하나 · 검사 재료는 `_inboxCheckDeps`(편지함과 같이)** — 유료·업로드 = 허락 창(30분 무응답 거절) · 밤(23~07시 KST)·상한 초과·값 모름 = 거절 · ⛔ 상한은 ⚙ 설정 → 🖧 서버 칸(IPC `mcp-settings-set`)만 바꾼다 — 통로 표 `MCP_METHODS` 에 설정을 바꾸는 요청을 넣지 않는다 · 새 유료 엔진은 `media-cost`·`tts-engines` 표에 넣어야 MCP 가 센다(없으면 거절) · E2E 는 `PM_MCP_HOME` 임시.

@@ -36,6 +36,7 @@ import EM from '../../core/engine-migrate.js';
 import BookView, { BOOK_TABS } from './BookView.jsx';
 import { BookMailConnect } from './BookMail.jsx';
 import RemotionView from './RemotionView.jsx';
+import MusicView from './MusicView.jsx';
 import UrlProgress from './UrlProgress.jsx';
 import SttProgress from './SttProgress.jsx';
 import Mp3Progress from './Mp3Progress.jsx';
@@ -65,6 +66,10 @@ function shortName(n, max = 14) {
   const body = ext ? s.slice(0, -ext.length) : s;
   return [...body].length > max ? [...body].slice(0, max).join('') + '…' + ext : s;
 }
+// 🧭 화면 모드 정규화 한 곳(v1.0.81) — 옛 저장값(shorts/playlist·모르는 값)은 롱폼 · 출판·🎵 음악은 그대로.
+//   ⛔ `m === 'book' ? 'book' : 'longform'` 을 새로 쓰지 말 것(음악 모드가 롱폼으로 조용히 되돌아간다)
+const UI_MODES = ['longform', 'remotion', 'book', 'music'];
+const uiModeOf = (m) => (m === 'book' || m === 'music') ? m : 'longform';
 const media = (p, version = '') => 'media://' + encodeURIComponent(p) + (version ? `?v=${encodeURIComponent(version)}` : '');
 // 🎛 묶음 버튼 아이콘(v0.9.39 · 로이 「글자 없이 간단하게」) — 단계 아이콘을 작은 + 로 잇는다. 대본 머리(그 대본)·④ 완성(작업 순서 전체)이 같은 모양.
 const COMBO_TI = ['🎤', '🖼'], COMBO_IV = ['🖼', '🎬'], COMBO_TIV = ['🎤', '🖼', '🎬'];
@@ -631,7 +636,9 @@ export default function App() {
   const isRx = mode === 'remotion';   // 🎬 리모션 — 음성(mp3)만 만드는 모드
   // 제작 파이프라인(대본 열기·①음성~④완성·자막 분할바)이 **없는** 모드.
   // 🔑 세 곳을 각각 `!isBk` 로 적으면 모드가 늘 때 반드시 한 곳을 빠뜨린다 → 플래그 하나로 묶는다.
-  const noProduction = isBk || isRx;
+  const isMusic = mode === 'music';
+  const beforeMusicMode = useRef('longform');
+  const noProduction = isBk || isRx || isMusic;
   const [dto, setDtoRaw] = useState(null);
   // 🌐 출판 화면을 보는 중에 끝난 롱폼 작업의 응답(또는 그 반대)은 **버린다** — 다른 세계의 DTO 로 화면이 덮이면 출판 화면이 빈 화면이 된다.
   //   작업은 자기 세계에서 계속 돌고, 그 모드로 돌아오면 set-mode 가 최신 DTO 를 준다.
@@ -1156,9 +1163,9 @@ export default function App() {
     api.listQueue().then((r) => {
       if (!r) return;
       if (r.queue) setQueue(r.queue);
-      if (r.mode) setMode(r.mode === 'book' ? 'book' : 'longform'); // 옛 저장값(shorts/playlist)은 롱폼으로 정규화
+      if (r.mode) setMode(uiModeOf(r.mode)); // 옛 저장값(shorts/playlist)은 롱폼으로 정규화 · 🎵 음악은 그대로
       if (r.dto) { setDto(r.dto); setFtitle(r.dto.fileTitle || ''); }
-      const m = (r.mode === 'book') ? 'book' : 'longform';
+      const m = (r.mode === 'book') ? 'book' : 'longform';   // 큐가 있는 세계(음악은 큐가 없다)
       const it = r.queue && r.queue[m] && r.queue[m].items.find((x) => x.active);
       if (it && it.settings) applySettings(it.settings);
     }).catch(() => {});
@@ -1477,9 +1484,9 @@ export default function App() {
       const r = await api.loadQueue();
       if (!r || !r.ok) { if (r && r.reason !== 'cancel') logline('큐 불러오기 실패'); return; }
       if (r.queue) setQueue(r.queue);
-      if (r.mode) setMode(r.mode === 'book' ? 'book' : 'longform'); // 옛 저장값(shorts/playlist)은 롱폼으로 정규화
+      if (r.mode) setMode(uiModeOf(r.mode)); // 옛 저장값(shorts/playlist)은 롱폼으로 정규화 · 🎵 음악은 그대로
       if (r.dto) { setDto(r.dto); setFtitle(r.dto.fileTitle || ''); }
-      const m = (r.mode === 'book') ? 'book' : 'longform';
+      const m = (r.mode === 'book') ? 'book' : 'longform';   // 큐가 있는 세계(음악은 큐가 없다)
       const it = r.queue && r.queue[m] && r.queue[m].items.find((x) => x.active);
       if (it && it.settings) applySettings(it.settings);
       setStatus(`📂 큐 불러오기 — ${r.count}개 대본 복구`);
@@ -1491,7 +1498,7 @@ export default function App() {
       const r = await api.restoreLastQueue();
       if (!r || !r.ok) { setStatus('되살릴 지난 큐가 없습니다'); setLastQ(null); return; }
       if (r.queue) setQueue(r.queue);
-      setMode(r.mode === 'book' ? 'book' : 'longform');
+      setMode(uiModeOf(r.mode));
       if (r.dto) { setDto(r.dto); setFtitle(r.dto.fileTitle || ''); }
       const m = (r.mode === 'book') ? 'book' : 'longform';
       const it = r.queue && r.queue[m] && r.queue[m].items.find((x) => x.active);
@@ -2327,7 +2334,7 @@ export default function App() {
   }
   async function loadProject() {
     const r = await api.loadProject(); if (!r) return;
-    if (r.mode && r.mode !== mode) setMode(r.mode === 'book' ? 'book' : 'longform');
+    if (r.mode && r.mode !== mode) setMode(uiModeOf(r.mode));
     setDto(r.dto); setFtitle(r.dto.fileTitle); if (r.queue) setQueue(r.queue);
     try { await api.setQueueSettings(currentSettings()); } catch (_) {} // 불러온 항목 설정 캡처
     setStatus(`${r.dto.projects.length}편 불러옴`);
@@ -7386,6 +7393,7 @@ export default function App() {
                 {autoSavedAt ? `✓ 자동저장 ${new Date(autoSavedAt).toLocaleTimeString()}` : '자동저장 켜짐'}
               </span>
             )}
+            {!isMusic && (<>
             <select title="채널(프리셋) — 고르면 그 채널의 시작 화면으로 전환" value={presetName} onChange={(e) => switchModeForChannel(e.target.value)}>
               {(() => {
                 // 그룹별 묶기 + ──── 그룹명 ──── 구분선(선택 불가). 그룹 없는 채널은 위에 먼저.
@@ -7402,6 +7410,7 @@ export default function App() {
             </select>
             {/* 채널 관리 = 이 버튼 하나. 추가·순서·편집·삭제가 전부 그 창의 탭에 있다(로이 2026-09-16 통합). */}
             <button className="ghost" title="채널(프리셋) — 추가·순서·설정 편집·삭제" style={{ padding: '6px 9px' }} onClick={openChannelEditor}>⚙</button>
+            </>)}
           <div className="findbar">
             <span title="화면에서 검색 (Ctrl+F) — 대본·문장·곡·원고 등 현재 화면의 글자를 찾아 이동">🔍</span>
             {/* 비제어 — 검색어를 App state 에 두면 글자마다 전 화면이 다시 그려져 입력이 멈춘다(대본수정과 같은 원인) */}
@@ -7417,8 +7426,9 @@ export default function App() {
             {/* 🔀 모드 전환(롱폼·리모션·출판) — Vrew 의 오른쪽 위 도구 자리(Lab 메뉴 줄 1단계) */}
             <span className="modetoggle">
               <button className={mode === 'longform' ? 'active' : ''} onClick={() => switchMode('longform')}>롱폼</button>
-              {feat('remotion') && <button className={mode === 'remotion' ? 'active' : ''} onClick={() => switchMode('remotion')}>🎬 리모션</button>}
-              {feat('book') && <button className={mode === 'book' ? 'active' : ''} onClick={() => switchMode('book')}>📖 출판</button>}
+              {feat('remotion') && <button className={mode === 'remotion' ? 'active' : ''} onClick={() => switchMode('remotion')}><span className="mic">🎬 </span>리모션</button>}
+              {feat('book') && <button className={mode === 'book' ? 'active' : ''} onClick={() => switchMode('book')}><span className="mic">📖 </span>출판</button>}
+              {feat('music') && <button data-testid="music-tab" className={isMusic ? 'active' : ''} onClick={() => switchMode('music')}><span className="mic">🎵 </span>음악</button>}
             </span>
             <button className="ghost" title="통합 설정 — API 키 · TTS 서버 주소 · 채널 연결 · 폴더 · 계정"
               style={{ padding: '6px 9px' }} onClick={() => openSettings(settingsTabForEngine())}>⚙<span className="lbl"> 설정</span></button>
@@ -7427,7 +7437,7 @@ export default function App() {
               <button className="ghost" disabled={!loaded} title="원고 내용 수정 → 재파싱(원본 .md 갱신)" onClick={openScriptEdit}>✏ 수정</button>
               <button className="ghost" title="새 작업 — 현재 화면 비우기" onClick={resetProject}>🆕 초기화</button>
             </>)}
-          {!isBk && (
+          {!isBk && !isMusic && (
             <button className="ghost reset-btn" title="새 작업 — 현재 화면 비우기 (작업물은 자동저장돼 있어 대본을 다시 열면 이어집니다)" onClick={resetProject}>🆕<span className="lbl"> 초기화</span></button>
           )}
           {!noProduction && (<>
@@ -7477,7 +7487,7 @@ export default function App() {
       </header>
       </div>
       {/* 🧭 가로 3칸(Vrew) — ① 영상·이미지(커서 줄 자막) ② 자막 클립 목록 ③ 자세한 설정(열릴 때만) */}
-      {acctPage && <AccountPage points={points} licKind={licKind} refreshPoints={refreshPoints} onClose={() => setAcctPage(false)}
+      {acctPage && <AccountPage points={points} licKind={licKind} music={feat('music')} refreshPoints={refreshPoints} onClose={() => setAcctPage(false)}
         onSettings={() => { setAcctPage(false); openSettings('account'); }}
         onLogout={async () => { if (!uiConfirm('로그아웃하면 다시 로그인할 때까지 앱을 쓸 수 없습니다. 로그아웃할까요?')) return; await api.licenseLogout(); location.reload(); }} />}
       <div id="body" className={(wsOn ? 'ws' : '') + (acctPage ? ' acct-hidden' : '')}>
@@ -7491,7 +7501,7 @@ export default function App() {
           {groupCol}
         </>)}
         <main className={wsOn ? 'pane2' : ''}>
-          {isRx ? (
+          {isMusic ? <MusicView /> : isRx ? (
             <RemotionView presetName={presetName} presetRev={presetRev} setStatus={setStatus} logline={logline}
               defaultImgTool={comfyCfg && comfyCfg.workflowPath ? mkComfyVal(!!comfyCfg.cloud, comfyCfg.workflowPath) : ''}
               krea2ImgTool={(() => { const w = comfyWorkflows(comfyCfg).find((x) => /image_krea2_int4_turbo\.json$/i.test(String(x.path || ''))); return w ? mkComfyVal(false, w.path) : ''; })()}
@@ -9423,9 +9433,21 @@ export default function App() {
 
   async function switchMode(m, opts = {}) {
     // 🔴 새 모드를 여기 안 넣으면 **버튼을 눌러도 롱폼으로 되돌아간다**(v0.3.50 과 같은 계열의 조용한 되돌림).
-    const nm = (m === 'book' || m === 'remotion') ? m : 'longform';
+    const nm = UI_MODES.includes(m) ? m : 'longform';
     if (nm === mode) return;
-    const fromBook = mode === 'book';
+    // 🎵 음악 = 세계가 아니다(자기 저장소 · main set-mode 가 롱폼·출판 세계와 큐를 그대로 둔다) — 들어갈 땐 화면만, 나올 땐 들어오기 전 모드 기준으로
+    if (nm === 'music') {
+      beforeMusicMode.current = mode; setAcctPage(false); setMode('music');
+      try { await api.setMode({ mode: 'music' }); } catch (e) { logline('모드 전환 오류: ' + e.message); }
+      return;
+    }
+    const from = mode === 'music' ? beforeMusicMode.current : mode;
+    if (nm === from) {   // 음악 → 들어오기 전 모드: 그 세계의 최신 DTO 만 다시 받는다(채널·설정 불변)
+      setMode(nm);
+      try { const r = await api.setMode({ mode: nm }); if (r && r.queue) setQueue(r.queue); setDto(r ? r.dto : null); setFtitle(r && r.dto ? (r.dto.fileTitle || '') : ''); } catch (e) { logline('모드 전환 오류: ' + e.message); }
+      return;
+    }
+    const fromBook = from === 'book';
     hasStoredRangeRef.current = false; restoringItemRef.current = false; // 모드 전환 = 그 모드 기본값 계산 허용
     modeSwitchingRef.current = true;   // 채널·기본값이 바뀌는 동안 헤더 값을 활성 항목에 저장하지 않는다(돌고 있는 작업의 설정을 건드리지 않게)
     // 롱폼으로 돌아갈 땐 그 대본이 저장해 둔 설정을 그대로 되살린다 — 채널 기본값이 덮지 않게 미리 표시

@@ -24,7 +24,7 @@ export function Gauge({ pct, label, sub }) {
   );
 }
 
-export default function AccountPage({ points, licKind, refreshPoints, onClose, onSettings, onLogout }) {
+export default function AccountPage({ points, licKind, refreshPoints, onClose, onSettings, onLogout, music }) {
   const [lic, setLic] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { let live = true; (async () => { try { const s = await api.licenseState(); if (live) setLic(s); } catch (_) {} })(); return () => { live = false; }; }, []);
@@ -68,6 +68,14 @@ export default function AccountPage({ points, licKind, refreshPoints, onClose, o
         <section className="acct-card acct-usage" data-testid="acct-usage">
           <div className="meta">사용 내역은 서버 대행이 연결되면 여기에 날짜별로 나옵니다(지금은 준비 중). 지급·차감 기준은 회원제 설계 문서를 따릅니다.</div>
         </section>
+
+        {/* ℹ 앱 정보·크레딧(v1.0.81) — 🔴 ACE Music v1 Flash Community License §3: 앱 정보 화면에 「ACE Music」 링크 */}
+        {music && (<>
+          <h3 className="acct-h">앱 정보 · 크레딧</h3>
+          <section className="acct-card acct-about" data-testid="acct-about">
+            <div className="meta">🎵 음악 탭의 음악 생성: <a href="https://acemusic.ai" data-testid="acct-ace-music" onClick={(e) => { e.preventDefault(); api.musicLink(); }}>ACE Music</a> V1 Flash (ACE Music v1 Flash Community License · <a href="#" onClick={(e) => { e.preventDefault(); api.musicLink('license'); }}>라이선스</a>)</div>
+          </section>
+        </>)}
       </div>
     </div>
   );
