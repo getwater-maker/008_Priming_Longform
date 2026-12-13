@@ -30,7 +30,7 @@ const LU = fs.readFileSync(path.join(root, 'light-updater.js'), 'utf8');
 const BS = fs.readFileSync(path.join(root, 'bootstrap.js'), 'utf8');
 const APP = fs.readFileSync(path.join(root, 'renderer', 'src', 'App.jsx'), 'utf8');
 const P = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
-ok(/await require\('\.\/light-updater'\)\.applyUpdates\(\)/.test(BS), '시작 때 자동 업데이트(bootstrap)는 그대로');
+ok(/const LU = require\('\.\/light-updater'\);\s*const r = await LU\.applyUpdates\(\)/.test(BS), '시작 때 자동 업데이트(bootstrap)는 그대로(v1.0.82 — 결과를 받아 옛 모듈을 버린다)');
 const blk = M.slice(M.indexOf("ipcMain.handle('app-update-apply'"), M.indexOf("ipcMain.handle('open-tube-site'"));
 ok(/LU\.applyUpdates\(\)/.test(blk), '단추도 같은 applyUpdates 를 쓴다(두 벌이 아니다)');
 ok(blk.indexOf('!app.isPackaged') > 0 && blk.indexOf('!app.isPackaged') < blk.indexOf('LU.applyUpdates()'), '개발 실행은 적용 전에 막는다');
@@ -38,7 +38,7 @@ ok(blk.indexOf('_awake.n > 0') > 0 && blk.indexOf('_awake.n > 0') < blk.indexOf(
 ok(blk.indexOf("chk.state !== 'newer'") > 0 && blk.indexOf("chk.state !== 'newer'") < blk.indexOf('LU.applyUpdates()'), '새 버전이 아니면(older·deps 포함) 적용하지 않는다');
 ok(blk.indexOf('r.updated > 0') > 0 && blk.indexOf('r.updated > 0') < blk.indexOf('app.relaunch()'), '파일을 실제로 바꾼 뒤에만 다시 시작한다');
 ok(/writeWorkspace\(\)/.test(blk), '다시 시작 전에 큐를 저장한다(♻ 지난 큐)');
-ok(/return \{ updated, failed, reason: 'applied'/.test(LU) && /module\.exports = \{ applyUpdates, fetchManifest, localPackage(, editionGate)? \}/.test(LU), 'applyUpdates 가 결과를 돌려준다(시작 호출은 값을 안 써서 영향 없음)');
+ok(/return \{ updated, failed, reason: 'applied'/.test(LU) && /module\.exports = \{ applyUpdates, fetchManifest, localPackage(, editionGate)?(, dropStaleModules)? \}/.test(LU), 'applyUpdates 가 결과를 돌려준다(시작 호출은 updated 로 옛 모듈 버리기만 정한다)');
 const chk = M.slice(M.indexOf("ipcMain.handle('app-update-check'"), M.indexOf("ipcMain.handle('app-update-apply'"));
 ok(!/applyUpdates/.test(chk), '확인은 매니페스트만 읽는다(파일을 바꾸지 않는다)');
 ok(/openLink\('https:\/\/www\.primingwave\.com\/'\)/.test(M) && /ipcMain\.handle\('open-tube-site', \(\) =>/.test(M), '앱 이름 클릭 = 고정 주소만 연다(인자를 받지 않는다)');

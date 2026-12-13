@@ -155,6 +155,24 @@ const leftovers = () => { const out = []; (function w(d) { for (const e of fs.re
   ok(LU.editionGate('member', { files: {} }, null, true).ok === false && LU.editionGate('studio', manifest, null, false).ok === true, 'P: 판매판 ← 로이판 ⛔ · 로이판 ← 로이판 ✓');
   global.__fakeLic = null;
 
+  // Q: 🧹 업데이트 전에 읽어 둔 앱 모듈을 버린다(v1.0.82 — 업데이트 직후 첫 실행에 🎵 음악 버튼이 안 보인 사고 재현)
+  {
+    const D = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-drop-'));
+    fs.mkdirSync(path.join(D, 'core')); fs.mkdirSync(path.join(D, 'node_modules', 'dep'), { recursive: true });
+    const edP = path.join(D, 'core', 'edition.js'), depP = path.join(D, 'node_modules', 'dep', 'index.js'), bootP = path.join(D, 'bootstrap.js');
+    fs.writeFileSync(edP, "module.exports = { FEATURES: { book: 1 } };");
+    fs.writeFileSync(depP, 'module.exports = 1;'); fs.writeFileSync(bootP, 'module.exports = 1;');
+    require(edP); require(depP); require(bootP);                                // 업데이트 전(bootstrap 이 판을 읽는다)
+    fs.writeFileSync(edP, "module.exports = { FEATURES: { book: 1, music: 1 } };");  // 업데이트가 파일을 바꿈
+    ok(!require(edP).FEATURES.music, 'Q: 버리지 않으면 새 파일인데도 옛 모듈(음악 없음)을 받는다 — 사고 재현');
+    const n = LU.dropStaleModules(D, require.cache, [bootP]);
+    ok(n === 1 && !!require(edP).FEATURES.music, 'Q: dropStaleModules 뒤에는 새 파일(음악 있음)을 읽는다 · 버린 수 ' + n);
+    ok(!!require.cache[require.resolve(depP)] && !!require.cache[require.resolve(bootP)], 'Q: node_modules·부르는 쪽 자신은 남긴다');
+    const boot = fs.readFileSync(path.join(__dirname, '..', 'bootstrap.js'), 'utf8');
+    ok(/r\.updated > 0\) LU\.dropStaleModules\(__dirname/.test(boot) && boot.indexOf('dropStaleModules') < boot.indexOf("require('./main.js')"), 'Q: bootstrap 이 파일을 바꾼 뒤·main 을 부르기 전에 버린다');
+    fs.rmSync(D, { recursive: true, force: true });
+  }
+
   fs.rmSync(T, { recursive: true, force: true });
   console.log(`\n${fail ? '❌' : '✅'} light-updater — ${pass} 통과 / ${fail} 실패`);
   process.exit(fail ? 1 : 0);

@@ -294,4 +294,21 @@ async function applyUpdates({ manifestTimeoutMs = 4000, fileTimeoutMs = 15000 } 
   return { updated, failed, reason: 'applied', from: localPkg.version, to: manifest.version };
 }
 
-module.exports = { applyUpdates, fetchManifest, localPackage, editionGate };
+// 🧹 업데이트를 적용한 뒤 main.js 를 부르기 전에 **업데이트 전에 읽어 둔 앱 모듈**을 버린다(v1.0.82).
+//   bootstrap·이 파일이 업데이트 전에 core/edition·core/license 를 require 한다 → 그대로 두면 main 이 옛 모듈을 받는다.
+//   실제 사고(v1.0.81): 업데이트 직후 첫 실행에서 core/edition 의 새 기능 「🎵 음악」이 목록에 없어 버튼이 안 보였다(다시 켜면 보임).
+//   node_modules 와 부르는 쪽 자신(keep)은 남긴다. 돌려주는 값 = 버린 개수.
+function dropStaleModules(appDir, cache = require.cache, keep = []) {
+  const root = path.resolve(appDir) + path.sep;
+  const nm = root + 'node_modules' + path.sep;
+  const keepSet = new Set(keep.map((k) => path.resolve(k)));
+  let n = 0;
+  for (const k of Object.keys(cache)) {
+    const r = path.resolve(k);
+    if (!r.startsWith(root) || r.startsWith(nm) || keepSet.has(r)) continue;
+    delete cache[k]; n++;
+  }
+  return n;
+}
+
+module.exports = { applyUpdates, fetchManifest, localPackage, editionGate, dropStaleModules };

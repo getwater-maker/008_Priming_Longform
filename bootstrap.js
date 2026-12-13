@@ -87,7 +87,12 @@ if (!HEADLESS && (!process.env.PM_UI_SMOKE || process.env.PM_SINGLE_TEST === '1'
 //   오프라인/실패면 조용히 현재 버전으로 진행. dev(npm start)에선 자동 건너뜀.
 (async () => {
   try {
-    if (!HEADLESS) await require('./light-updater').applyUpdates();
+    if (!HEADLESS) {
+      const LU = require('./light-updater');
+      const r = await LU.applyUpdates();
+      // 🧹 파일을 바꿨으면 업데이트 전에 읽어 둔 앱 모듈(core/edition 등)을 버린다 — main 이 새 파일을 읽게(v1.0.82 · 음악 버튼이 첫 실행에 안 보인 사고)
+      if (r && r.updated > 0) LU.dropStaleModules(__dirname, require.cache, [__filename]);
+    }
   } catch (err) {
     process.stderr.write(`[updater] setup failed: ${err && err.stack ? err.stack : err}\n`);
   }
