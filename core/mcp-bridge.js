@@ -9,7 +9,8 @@
  *   main 은 startServer({methods, allow, log}) 로 연다 · 중계는 call(method, params) 로 묻는다(앱이 꺼져 있으면 {off:true}).
  *   ⛔ 이 통로로 「바꾸는」 일을 하지 않는다(1단계) — 실행 도구는 2단계에서 허락 창과 함께 넣는다.
  *   ⚠ core/ 규칙: 렌더러 번들에 들어가지 않지만 CJS 런타임 자기검사를 쓰지 않는다 · npm 의존성 없음(라이트 업데이트).
- * 테스트: test/mcp.test.js · test/mcp.smoke.js
+ *   🎵 v1.0.84: 통로 종류 kind = 'longform'(기본) | 'music' — 음악 도구(mcp/music-mcp.js)는 자기 통로·토큰을 쓴다.
+ * 테스트: test/mcp.test.js · test/mcp.smoke.js · test/music-mcp.test.js
  */
 const fs = require('fs');
 const os = require('os');
@@ -25,16 +26,27 @@ function _userTag() {
   try { u = os.userInfo().username || ''; } catch (_) {}
   return (u || 'user').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 40) || 'user';
 }
-/** 통로 이름 — 시험은 PM_MCP_PIPE 로 따로(로이 앱과 겹치지 않게) */
-function pipeName() {
-  if (process.env.PM_MCP_PIPE) return process.env.PM_MCP_PIPE;
-  return process.platform === 'win32' ? `\\\\.\\pipe\\priming-longform-mcp-${_userTag()}` : path.join(os.tmpdir(), `priming-longform-mcp-${_userTag()}.sock`);
+/**
+ * 통로 종류(v1.0.84) — 'longform'(롱폼 도구 · priming-mcp.js) · 'music'(🎵 음악 도구 · music-mcp.js)
+ *   음악은 통로·토큰을 따로 둔다 — 나중에 회원판에 음악 도구만 실을 수 있게(롱폼 유료·업로드 도구와 섞지 않는다).
+ */
+const KINDS = {
+  longform: { pipe: 'priming-longform-mcp', token: 'mcp-token', envPipe: 'PM_MCP_PIPE', envToken: 'PM_MCP_TOKEN_FILE' },
+  music: { pipe: 'priming-music-mcp', token: 'music-mcp-token', envPipe: 'PM_MUSIC_MCP_PIPE', envToken: 'PM_MUSIC_MCP_TOKEN_FILE' },
+};
+function _kind(k) { const d = KINDS[k || 'longform']; if (!d) throw new Error('모르는 통로 종류: ' + k); return d; }
+/** 통로 이름 — 시험은 PM_MCP_PIPE·PM_MUSIC_MCP_PIPE 로 따로(로이 앱과 겹치지 않게) */
+function pipeName(kind) {
+  const d = _kind(kind);
+  if (process.env[d.envPipe]) return process.env[d.envPipe];
+  return process.platform === 'win32' ? `\\\\.\\pipe\\${d.pipe}-${_userTag()}` : path.join(os.tmpdir(), `${d.pipe}-${_userTag()}.sock`);
 }
-/** 토큰 파일 — 시험은 PM_MCP_TOKEN_FILE 로 따로 */
-function tokenFile() {
-  return process.env.PM_MCP_TOKEN_FILE || path.join(os.homedir(), '.priming-maker', 'mcp-token');
+/** 토큰 파일 — 시험은 PM_MCP_TOKEN_FILE·PM_MUSIC_MCP_TOKEN_FILE 로 따로 */
+function tokenFile(kind) {
+  const d = _kind(kind);
+  return process.env[d.envToken] || path.join(os.homedir(), '.priming-maker', d.token);
 }
-function _readToken() { try { return fs.readFileSync(tokenFile(), 'utf8').trim(); } catch (_) { return ''; } }
+function _readToken(kind) { try { return fs.readFileSync(tokenFile(kind), 'utf8').trim(); } catch (_) { return ''; } }
 function _sameToken(a, b) {
   const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || ''));
   return x.length > 0 && x.length === y.length && crypto.timingSafeEqual(x, y);
@@ -45,8 +57,9 @@ function _sameToken(a, b) {
  *   methods: { 이름: async (params) => 결과 }   allow(): 거짓이면 「로그인이 필요합니다」   log(줄)
  *   돌려주는 것: { close(), token, name } · 열지 못하면(같은 통로가 이미 열림 등) null 과 까닭을 log 로
  */
-function startServer({ methods = {}, allow = () => true, log = () => {} } = {}) {
-  const name = pipeName();
+function startServer({ methods = {}, allow = () => true, log = () => {}, kind = 'longform', tag = 'MCP' } = {}) {
+  const name = pipeName(kind);
+  const TF = tokenFile(kind);
   const token = crypto.randomBytes(32).toString('hex');
   const server = net.createServer((sock) => {
     let buf = '', done = false;
@@ -62,17 +75,17 @@ function startServer({ methods = {}, allow = () => true, log = () => {} } = {}) 
       if (nl < 0) return;
       let req = null;
       try { req = JSON.parse(buf.slice(0, nl)); } catch (_) { reply({ ok: false, error: 'JSON 이 아닙니다' }); return; }
-      if (!req || !_sameToken(req.token, token)) { log('🤖 [MCP] 열쇠가 맞지 않는 요청을 거절했습니다'); reply({ ok: false, error: '열쇠(토큰)가 맞지 않습니다' }); return; }
+      if (!req || !_sameToken(req.token, token)) { log(`🤖 [${tag}] 열쇠가 맞지 않는 요청을 거절했습니다`); reply({ ok: false, error: '열쇠(토큰)가 맞지 않습니다' }); return; }
       const m = String(req.method || '');
       const fn = Object.prototype.hasOwnProperty.call(methods, m) ? methods[m] : null;
       if (!fn) { reply({ ok: false, error: `모르는 요청: ${m}` }); return; }
       if (!allow()) { reply({ ok: false, error: '로그인이 필요합니다 — 프라이밍 롱폼 회원으로 로그인하세요.' }); return; }
       try {
         const result = await fn(req.params && typeof req.params === 'object' ? req.params : {});
-        log(`🤖 [MCP] ${m} 답함`);
+        log(`🤖 [${tag}] ${m} 답함`);
         reply({ ok: true, result });
       } catch (e) {
-        log(`🤖 [MCP] ${m} ⚠ 실패: ${e && e.message ? e.message : e}`);
+        log(`🤖 [${tag}] ${m} ⚠ 실패: ${e && e.message ? e.message : e}`);
         reply({ ok: false, error: (e && e.message) || String(e) });
       }
     });
@@ -81,16 +94,16 @@ function startServer({ methods = {}, allow = () => true, log = () => {} } = {}) 
     server.once('error', (e) => { log(`🤖 [MCP] 통로를 열지 못했습니다(${e.code || e.message}) — Claude 연결 없이 계속합니다`); resolve(null); });
     server.listen(name, () => {
       try {
-        fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
-        const tmp = tokenFile() + '.' + process.pid + '.tmp';
+        fs.mkdirSync(path.dirname(TF), { recursive: true });
+        const tmp = TF + '.' + process.pid + '.tmp';
         fs.writeFileSync(tmp, token, { encoding: 'utf8', mode: 0o600 });
-        fs.renameSync(tmp, tokenFile());
+        fs.renameSync(tmp, TF);
       } catch (e) { log('🤖 [MCP] 토큰 파일을 쓰지 못했습니다: ' + e.message); try { server.close(); } catch (_) {} resolve(null); return; }
       resolve({
         name, token,
         close() {
           try { server.close(); } catch (_) {}
-          try { if (_readToken() === token) fs.rmSync(tokenFile(), { force: true }); } catch (_) {}   // 남의(다시 켠 앱의) 토큰은 지우지 않는다
+          try { if (_readToken(kind) === token) fs.rmSync(TF, { force: true }); } catch (_) {}   // 남의(다시 켠 앱의) 토큰은 지우지 않는다
         },
       });
     });
@@ -100,13 +113,13 @@ function startServer({ methods = {}, allow = () => true, log = () => {} } = {}) 
 /**
  * 중계 쪽 — 앱에 묻는다. 앱이 꺼져 있으면(통로·토큰 없음) { off:true } · 그 밖의 실패는 { ok:false, error }
  */
-function call(method, params = {}, { timeoutMs = CALL_TIMEOUT_MS } = {}) {
-  const token = _readToken();
+function call(method, params = {}, { timeoutMs = CALL_TIMEOUT_MS, kind = 'longform' } = {}) {
+  const token = _readToken(kind);
   if (!token) return Promise.resolve({ off: true });
   return new Promise((resolve) => {
     let buf = '', settled = false;
     const end = (v) => { if (settled) return; settled = true; clearTimeout(t); try { sock.destroy(); } catch (_) {} resolve(v); };
-    const sock = net.connect(pipeName());
+    const sock = net.connect(pipeName(kind));
     const t = setTimeout(() => end({ ok: false, error: `앱이 ${Math.round(timeoutMs / 1000)}초 안에 답하지 않았습니다` }), timeoutMs);
     sock.setEncoding('utf8');
     sock.on('connect', () => { sock.write(JSON.stringify({ token, method, params }) + '\n'); });
@@ -121,4 +134,4 @@ function call(method, params = {}, { timeoutMs = CALL_TIMEOUT_MS } = {}) {
   });
 }
 
-module.exports = { pipeName, tokenFile, startServer, call, MAX_LINE, CALL_TIMEOUT_MS };
+module.exports = { pipeName, tokenFile, startServer, call, KINDS, MAX_LINE, CALL_TIMEOUT_MS };

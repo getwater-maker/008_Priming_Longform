@@ -1,9 +1,12 @@
 // 🎵 음악 탭(v1.0.81 · 로이 2026-12-13 · 1~2단계) — 제작 요청 | 진행·미리듣기 | 내 음악함
 //   저장·엔진 = main(core/music-service) · 단계 이름 = core/music-phase(⛔ % 를 지어내지 않는다)
 //   🔴 라이선스(ACE Music v1 Flash Community License §3): 이 화면에 「ACE Music」 링크(https://acemusic.ai)를 늘 보인다.
+//   🤖 v1.0.84(3단계): 공식 Claude·Codex 앱이 MCP 로 보낸 요청 = 제작 요청 칸(draft.from)·진행 칸(새 곡을 고름)·음악함·기록 줄에 출처와 함께 보인다
+//      · [🤖 AI 연결 설정] = MusicAiConnect.jsx · 출처 낱말은 main(core/music-service SOURCE_LABEL)이 준 sourceLabel 만 쓴다
 import React, { useEffect, useRef, useState } from 'react';
 import MP from '../../core/music-phase.js';
 import PlaylistView from './PlaylistView.jsx';
+import MusicAiConnect from './MusicAiConnect.jsx';
 import './music.css';
 
 const api = window.api;
@@ -27,6 +30,8 @@ export default function MusicView() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const playGen = useRef(0);
+  const draftRev = useRef(null);                // AI 가 제작 요청 칸을 바꾼 표지(main list().draftRev)
+  const [aiOpen, setAiOpen] = useState(false);
   // [곡] [플리] — 고른 쪽을 기억한다(v1.0.83 · P1)
   const [sub, setSub] = useState(() => { try { return localStorage.getItem('pm-music-sub') === 'pl' ? 'pl' : 'song'; } catch { return 'song'; } });
   const pickSub = (v) => { setSub(v); try { localStorage.setItem('pm-music-sub', v); } catch (_) {} };
@@ -34,6 +39,14 @@ export default function MusicView() {
   async function refresh() {
     const [s, l] = await Promise.all([api.musicStatus(), api.musicList()]);
     setEng(s); setLib(l || { songs: [], log: [] });
+    // 🤖 AI(Claude·Codex)가 보낸 요청 → 제작 요청 칸을 그 요청으로 · 진행 칸은 그 곡을 고른다
+    const rev = (l && l.draftRev) || '';
+    if (draftRev.current === null) draftRev.current = rev;
+    else if (rev && rev !== draftRev.current) {
+      draftRev.current = rev;
+      const d = await api.musicDraftGet();
+      if (d) { setDraft({ ...EMPTY, ...d }); if (d.from && d.from.songId) { setSel(d.from.songId); setAudio({ id: '', url: '' }); } }
+    }
     return l;
   }
   async function act(fn) { setBusy(true); setMsg(''); try { await fn(); } catch (e) { setMsg(String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); } finally { setBusy(false); } }
@@ -57,12 +70,13 @@ export default function MusicView() {
   const cur = songs.find((s) => s.id === sel) || null;
   const state = eng ? eng.state : '';
   const phase = cur ? MP.phaseOf(cur, state) : '';
-  const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
+  const set = (k, v) => setDraft((d) => { const { from, prevDraft, ...rest } = d; return { ...rest, [k]: v }; });   // 고치면 내 입력(출처 표시를 뗀다)
 
   async function generate(e) {
     e.preventDefault();
     await act(async () => {
-      const r = await api.musicCreate({ ...draft, parentId: draft.parentId || null });
+      const { from, prevDraft, ...req } = draft;
+      const r = await api.musicCreate({ ...req, parentId: draft.parentId || null });
       setSel(r.id); setAudio({ id: '', url: '' });
       setDraft((d) => ({ ...d, parentId: null }));
       await refresh();
@@ -101,6 +115,7 @@ export default function MusicView() {
       {(state === 'ready' || state === 'cold') && <button className="ghost" disabled={busy || songs.some(MP.isActive)} title="엔진을 끄고 그래픽 메모리를 비웁니다 — 영상 제작(음성·그림) 전에 누르세요" onClick={() => act(async () => { await api.musicEngineStop(); await refresh(); })} data-testid="music-engine-stop">■ 엔진 끄기</button>}
       <button className="ghost" disabled={busy} title={cfg && cfg.enginePath ? 'ACE Music 폴더: ' + cfg.enginePath : 'ACE Music 폴더(start.ps1 이 있는 곳) 고르기'} onClick={() => act(async () => setCfg(await api.musicPickEngine()))}>📁 엔진 폴더</button>
       <button className="ghost" disabled={busy} title="만든 곡 파일(MP3·WAV)이 있는 폴더" onClick={() => act(() => api.musicFolder())}>📂 음악함 폴더</button>
+      <button className="ghost" title="공식 Codex·Claude 앱에서 대화로 곡을 요청하게 연결하는 방법(복사용 설정 · 연결 확인)" onClick={() => setAiOpen(true)} data-testid="music-ai-open">🤖 AI 연결 설정</button>
       <span className="mu-gpu" title="이 PC 의 그래픽카드(12GB)를 음성·그림과 나눠 씁니다. 음성·그림을 만드는 동안에는 음악 요청을 받지 않고, 음악을 만드는 동안에는 음성·제작이 멈춥니다. 엔진이 켜져 있으면 쉬는 동안에도 그래픽 메모리를 차지하니 영상 제작 전에는 [엔진 끄기]를 누르세요.">⚠ 그래픽카드를 음성·그림과 같이 씁니다</span>
       <span className="mu-ace">음악 생성: <AceMusicLink /></span>
     </div>
@@ -109,6 +124,8 @@ export default function MusicView() {
   const left = (
     <form className="mu-card" onSubmit={generate} data-testid="music-request">
       <h3>제작 요청{draft.parentId ? <small> · 새 버전</small> : null}</h3>
+      {draft.from && <p className="mu-from" data-testid="music-draft-from">🤖 <b>{draft.from.label}</b> 가 보낸 요청 · {kst(draft.from.at)}{draft.from.name ? ` (${draft.from.name})` : ''}
+        {draft.prevDraft && <button type="button" className="ghost" onClick={() => act(async () => { const d = await api.musicDraftRestore(); setDraft({ ...EMPTY, ...(d || {}) }); })} data-testid="music-draft-restore">↩ 내가 쓰던 칸</button>}</p>}
       <label>제목<input value={draft.title} maxLength={120} placeholder="예: 조선 장터 아침" onChange={(e) => set('title', e.target.value)} /></label>
       <label>용도<input value={draft.purpose} maxLength={200} placeholder="예: 역사 영상 도입부 배경음악" onChange={(e) => set('purpose', e.target.value)} /></label>
       <div className="mu-seg" role="radiogroup" aria-label="종류">
@@ -154,6 +171,7 @@ export default function MusicView() {
           <dt>설명</dt><dd>{cur.caption}</dd>
           <dt>길이</dt><dd>{cur.seconds ? mmss(cur.seconds) : '목표 ' + mmss(cur.duration)}{cur.seed != null && cur.seed !== '' ? ` · 시드 ${cur.seed}` : ''}</dd>
           <dt>요청</dt><dd>{kst(cur.createdAt)}{cur.doneAt ? ` → ${kst(cur.doneAt)}` : ''}</dd>
+          <dt>출처</dt><dd data-testid="music-source">{cur.sourceLabel || '직접 입력'}{cur.sourceName ? ` (${cur.sourceName})` : ''}</dd>
         </dl>
         <button className="ghost" disabled={busy} onClick={() => newVersion(cur)} data-testid="music-new-version">↻ 이 설정으로 새 버전</button>
         <p className="mu-ace-small">이 곡은 <AceMusicLink /> V1 Flash 로 만들었습니다.</p>
@@ -169,7 +187,7 @@ export default function MusicView() {
           const ph = MP.phaseOf(s, state);
           return (
             <div key={s.id} className={'mu-song' + (s.id === sel ? ' sel' : '')} onClick={() => setSel(s.id)} data-testid="music-song">
-              <div className="mu-song-t">{s.title}{s.version > 1 ? <small> v{s.version}</small> : null}</div>
+              <div className="mu-song-t">{s.title}{s.version > 1 ? <small> v{s.version}</small> : null}{s.source && s.source !== 'manual' ? <span className={'mu-src mu-src-' + s.source} data-testid="music-song-src">{s.sourceLabel}</span> : null}</div>
               <div className="mu-song-m">{s.seconds ? mmss(s.seconds) : mmss(s.duration)} · {kst(s.createdAt)} · <b className={'ph-' + ph}>{MP.PHASE_LABEL[ph]}</b></div>
               {s.phase === 'done' && s.file && <span className="mu-song-b">
                 <button className="ghost" disabled={busy} onClick={(e) => { e.stopPropagation(); setSel(s.id); play(s); }}>▶</button>
@@ -188,6 +206,7 @@ export default function MusicView() {
   return (
     <section className="music-view" data-testid="music-view">
       {engineBar}
+      {aiOpen && <MusicAiConnect onClose={() => setAiOpen(false)} />}
       {msg && <p className="mu-msg" role="status">{msg}</p>}
       {sub === 'pl'
         ? <PlaylistView engineState={state} busy={busy} act={act} setMsg={setMsg} play={play} audio={audio} />

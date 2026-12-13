@@ -15,6 +15,10 @@
  *   곡 파일은 음악함 하나(song id 로 가리킴) · 여러 곡 줄(run)은 poll 이 한 곡씩 보낸다(엔진은 한 번에 한 곡)
  *   · 끊기면(엔진 꺼짐·실패) 다시 켠 뒤 남은 곡부터 · 한 곡은 한 줄에서 두 번까지 다시 보낸다.
  *   · 스킬 플리 가져오기 = 그 폴더를 읽기만 하고 곡 파일은 audio/ 로 **복사**(원본 불변).
+ * - 🤖 AI 연결(v1.0.84 · 3단계): 공식 Claude·Codex 앱이 MCP(mcp/music-mcp.js)로 보낸 요청도 **같은 create** 로 들어온다(두 벌 금지).
+ *   곡 기록에 출처(source = claude·codex·manual · sourceName = 보낸 프로그램 이름)를 남긴다 · 대화 전문은 받지도 남기지도 않는다.
+ *   중복 방지: requestKey(출처별) 가 같으면 새로 만들지 않고 그 곡을 돌려준다 · 같은 출처의 같은 내용이 2분 안에 다시 오면 그것도 같은 곡.
+ *   AI 요청은 제작 요청 칸(draft.json)에도 적어 화면에 보인다(직접 쓰던 칸은 prevDraft 로 남긴다).
  */
 const fs = require('fs');
 const path = require('path');
@@ -30,6 +34,18 @@ const LOG_MAX = 200;
 const KIND = { bgm: '배경음악', vocal: '보컬곡' };
 const PL_TRIES = 2;                                     // 한 줄에서 한 곡을 보내는 최대 횟수(엔진이 꺼져 실패한 곡을 한 번 더)
 const AUDIO_EXT = ['mp3', 'wav', 'flac'];
+const SOURCE_LABEL = { claude: 'Claude', codex: 'Codex', manual: '직접 입력', other: '다른 AI' };
+const KEY_RE = /^[A-Za-z0-9._:-]{6,80}$/;
+const SAME_CONTENT_MS = 120000;                         // 같은 출처·같은 내용이 이 안에 다시 오면 같은 곡(대화 앱의 재시도)
+
+/** 보낸 프로그램 이름 → 출처(순수 · test:music) — 모르는 이름은 other */
+function normSource(src) {
+  const t = String(src || '').trim().toLowerCase();
+  if (!t || t === 'manual') return 'manual';
+  if (/codex|openai|chatgpt/.test(t)) return 'codex';
+  if (/claude|anthropic/.test(t)) return 'claude';
+  return 'other';
+}
 
 function atomicJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -188,13 +204,59 @@ class MusicService {
   get(id) { const s = this.songs.find((x) => x.id === id); if (!s) throw new Error('음악함에 없는 곡입니다.'); return s; }
   view(s) {
     const lv = this.live.get(s.id) || {};
-    return { ...s, stage: lv.stage || '', audioSec: lv.audioSec || 0, offline: !!lv.offline };
+    const src = s.source || 'manual';
+    return { ...s, source: src, sourceLabel: SOURCE_LABEL[src] || src, stage: lv.stage || '', audioSec: lv.audioSec || 0, offline: !!lv.offline };
   }
-  list() { return { songs: this.songs.map((s) => this.view(s)), log: this.history.slice(-60) }; }
+  list() { return { songs: this.songs.map((s) => this.view(s)), log: this.history.slice(-60), draftRev: this.draftRev || '' }; }
 
+  /**
+   * 곡 하나 요청 — 화면(직접 입력)·AI 연결(MCP) 공용 입구.
+   *   a.source = 'manual'(기본) | 보낸 프로그램 이름(claude-code·codex …) · a.requestKey = AI 요청의 중복 방지 키(출처별)
+   *   같은 키(또는 같은 내용 2분 안)면 새로 만들지 않고 { ...곡, duplicate:true } 를 돌려준다.
+   */
   async create(a = {}) {
+    const source = normSource(a.source);
+    const sourceName = source === 'manual' ? '' : clip(a.source, 40);
+    let key = '';
+    if (a.requestKey != null && a.requestKey !== '') {
+      key = String(a.requestKey).trim();
+      if (!KEY_RE.test(key)) throw new Error('requestKey 는 영문·숫자·. _ : - 6~80자입니다.');
+      key = source + ':' + key;
+    }
+    const req = normRequest(a);
+    const dup = this._dupOf(source, key, req);
+    if (dup) return { ...this.view(dup), duplicate: true };
+    if (key && this.keyed && this.keyed.has(key)) return { ...(await this.keyed.get(key)), duplicate: true };   // 같은 키가 동시에 두 번
     if (this.runningPl()) throw new Error('플리 곡을 만드는 줄이 돌고 있습니다 — 끝나거나 [멈춤] 뒤에 만드세요(엔진은 한 번에 한 곡).');
-    return this._submit(normRequest(a), a.parentId || null, {});
+    const extra = { source, ...(sourceName ? { sourceName } : {}), ...(key ? { reqKey: key } : {}) };
+    const task = this._submit(req, a.parentId || null, extra);
+    if (key) { this.keyed = this.keyed || new Map(); this.keyed.set(key, task); }
+    try {
+      const song = await task;
+      if (source !== 'manual') this._aiDraft(req, song, a.parentId || null);
+      return song;
+    } finally { if (key) this.keyed.delete(key); }
+  }
+  /** 이미 받은 같은 요청 — 키가 같거나, 같은 출처의 같은 내용(시드 미지정)이 2분 안에 */
+  _dupOf(source, key, req) {
+    if (key) { const s = this.songs.find((x) => x.reqKey === key); if (s) return s; }
+    if (source === 'manual' || req.seed != null) return null;
+    const now = Date.now();
+    return this.songs.find((x) => x.source === source && now - Date.parse(x.createdAt || 0) < SAME_CONTENT_MS
+      && x.caption === req.caption && (x.lyrics || '') === req.lyrics && Number(x.duration) === req.duration && (x.title || '') === (req.title || x.title)) || null;
+  }
+  /** AI 가 보낸 요청을 제작 요청 칸에 적는다(화면이 보고 「Claude 가 보낸 요청」으로 보인다) — 직접 쓰던 칸은 prevDraft 로 */
+  _aiDraft(req, song, parentId) {
+    try {
+      const cur = this.draftGet() || {};
+      const prev = cur.from ? (cur.prevDraft || null) : (Object.keys(cur).length ? { ...cur, prevDraft: undefined } : null);
+      const d = { title: req.title, purpose: req.purpose, kind: req.kind, mood: req.mood, instruments: req.instruments, duration: req.duration, lyrics: req.lyrics,
+        seed: req.seed == null ? '' : req.seed, parentId: null,
+        from: { source: song.source, name: song.sourceName || '', label: SOURCE_LABEL[song.source] || song.source, at: new Date().toISOString(), songId: song.id, parentId: parentId || null },
+        ...(prev ? { prevDraft: prev } : {}) };
+      this.draftSave(d);
+      this.draftRev = d.from.at;
+    } catch (_) {}
   }
   /** 엔진에 한 곡 보내기(곡 화면 create · 플리 줄 공용) — req = normRequest 꼴({title,purpose,kind,mood,instruments,lyrics,duration,seed,caption,body}) */
   async _submit(req, parentId, extra) {
@@ -220,21 +282,23 @@ class MusicService {
         createdAt: new Date().toISOString(), doneAt: '', file: '', error: '', ...(extra || {}),
       };
       this.songs.unshift(song);
-      this.note(`요청: ${title}${version > 1 ? ` v${version}` : ''} (${KIND[req.kind]} · ${req.duration}초)`);
+      const via = song.source && song.source !== 'manual' ? `[${SOURCE_LABEL[song.source] || song.source}] ` : '';
+      this.note(`${via}요청: ${title}${version > 1 ? ` v${version}` : ''} (${KIND[req.kind]} · ${req.duration}초)`);
       this.persist();
-      this.log(`🎵 음악 요청 — ${KIND[req.kind]} ${req.duration}초${version > 1 ? ` · v${version}` : ''}`);
+      this.log(`🎵 음악 요청${via ? ' ' + via.trim() : ''} — ${KIND[req.kind]} ${req.duration}초${version > 1 ? ` · v${version}` : ''}`);
       // 엔진 라이브러리에도 같은 제목(실패해도 그만 — 우리 기록이 정본)
       this._post('/api/sessions/' + r.id + '/song', { title }, 8000).catch(() => {});
       return this.view(song);
     } finally { this.creating = false; }
   }
 
-  async stop(id) {
+  async stop(id, source) {
     const s = this.get(id);
     if (s.phase === 'done') return this.view(s);
     const r = await this._post('/api/sessions/' + s.id + '/stop', {}, 15000);
     if (r && r.status) s.status = String(r.status);
-    this.note('중지 요청: ' + s.title);
+    const src = normSource(source);
+    this.note(`${src !== 'manual' ? `[${SOURCE_LABEL[src]}] ` : ''}중지 요청: ${s.title}`);
     this.persist();
     return this.view(s);
   }
@@ -539,4 +603,4 @@ class MusicService {
 }
 async function _errText(r) { try { const t = await r.text(); return t ? ': ' + t.slice(0, 200) : ''; } catch { return ''; } }
 
-module.exports = { MusicService, normRequest, engineState, ACTIVE, KIND, PORT_FIRST, PORT_LAST, PL_TRIES };
+module.exports = { MusicService, normRequest, normSource, engineState, ACTIVE, KIND, SOURCE_LABEL, PORT_FIRST, PORT_LAST, PL_TRIES };

@@ -565,6 +565,7 @@ app.whenReady().then(() => {
   // 📥 받은 편지함 = 1.0 자동 넘김(v1.0.57) — 첫 화면이 뜬 뒤 누가 누르지 않아도 쪽지를 큐에 넣고, 큐가 놀면 바로 만든다
   try { _inboxStart(); } catch (e) { log('📥 받은 편지함을 시작하지 못했습니다: ' + e.message); }
   _mcpStart().catch((e) => logToFile('🤖 [MCP] 통로를 열지 못했습니다: ' + e.message));   // 🤖 Claude 연결(v1.0.77)
+  _musicMcpStart().catch((e) => logToFile('🎵 [음악 MCP] 통로를 열지 못했습니다: ' + e.message));   // 🎵 음악 AI 연결(v1.0.84)
   if (_crashInfo.crashed) setTimeout(() => log(`🩹 지난번(${(_crashInfo.prev && _crashInfo.prev.version) ? 'v' + _crashInfo.prev.version : ''} 시작분)에 앱이 정상적으로 닫히지 않았습니다 — 「♻ 지난 큐 다시 열기」나 「🕘 백업」으로 이어갈 수 있습니다`), 1500);
   // 로그 파일에 세션 구분선 — 하루치 파일 안에서 "몇 시 실행의 로그인지" 가 보여야 한다.
   //   ⚠ log() 가 아니라 logToFile() 이다 — 화면 로그창까지 이 줄로 시작할 필요는 없다.
@@ -628,6 +629,7 @@ app.on('before-quit', () => {
   try { for (const w of WORLD.names) WORLD.run(w, () => { try { writeSnapshotSync(); } catch {} }); writeWorkspace(); } catch {} // 종료 직전 마지막 변경·큐 구성 보장(롱폼·출판 세계 모두)
   try { if (_monGuard) _monGuard.kill(); } catch {}      // 🌙 감시가 앱보다 오래 남지 않게
   try { if (MCP.srv) { MCP.srv.close(); MCP.srv = null; } } catch {}   // 🤖 Claude 연결 통로·토큰 파일 정리(꺼진 앱 = 「꺼져 있음」)
+  try { if (MUSIC_MCP.srv) { MUSIC_MCP.srv.close(); MUSIC_MCP.srv = null; } } catch {}   // 🎵 음악 AI 연결 통로·토큰 파일 정리
   if (!HEADLESS) { try { require('./core/session-lock').end(sessionLockFile()); } catch {} }   // 🩹 정상 종료 표시(잠금 지우기) · 무인 실행은 잠금을 잡지 않았다
   // 작업 중 강제 종료돼도 절전 차단이 남지 않게 확실히 해제(카운터 무시)
   try {
@@ -13446,8 +13448,8 @@ ipcMain.handle('music-status', () => musicSvc().status());
 ipcMain.handle('music-engine-start', () => musicSvc().engineStart());
 ipcMain.handle('music-engine-stop', () => musicSvc().engineStop());
 ipcMain.handle('music-list', () => { const m = musicSvc(); if (m.activeCount() || m.runningPl()) musicKick(); return m.list(); });
-ipcMain.handle('music-create', async (_e, a = {}) => { const r = await musicSvc().create(a); musicKick(); return r; });
-ipcMain.handle('music-stop', async (_e, a = {}) => { const r = await musicSvc().stop(a.id); musicKick(); return r; });
+ipcMain.handle('music-create', async (_e, a = {}) => { const { from, prevDraft, requestKey, ...req } = a || {}; const r = await musicSvc().create({ ...req, source: 'manual' }); musicKick(); return r; });   // 화면 = 언제나 「직접 입력」(출처를 화면이 정하지 않는다)
+ipcMain.handle('music-stop', async (_e, a = {}) => { const r = await musicSvc().stop(a.id, 'manual'); musicKick(); return r; });
 ipcMain.handle('music-play', async (_e, a = {}) => ({ file: await musicSvc().playFile(a.id) }));
 ipcMain.handle('music-save', async (_e, a = {}) => {
   const m = musicSvc(); const s = m.get(a.id);
@@ -13491,6 +13493,82 @@ ipcMain.handle('music-pl-import', async () => {
 });
 // 🔗 라이선스 의무(ACE Music v1 Flash Community License §3) — 생성·재생 화면과 앱 정보에 「ACE Music」 링크 · 주소는 여기 고정
 ipcMain.handle('music-link', (_e, kind) => { openLink(kind === 'license' ? 'https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE' : 'https://acemusic.ai'); return true; });
+// ── 🎵 음악 AI 연결(MCP · v1.0.84 · 음악 탭 3단계) ───────────────────────────────
+//   공식 Claude·Codex 앱이 띄운 중계(mcp/music-mcp.js)가 named pipe('music' 통로 · core/mcp-bridge)로 묻는다.
+//   🔴 만들기는 화면 [생성]과 같은 musicSvc().create 한 곳(GPU 막기·엔진 확인·기록이 같다 · ⛔ 두 벌) · 출처(claude·codex)를 곡에 남긴다.
+//   ⛔ 롱폼 만들기·업로드·설정 바꾸기를 이 통로에 두지 않는다 · ⛔ 로그인 토큰·대화 전문을 받지 않는다 · 긴 생성은 jobId 로 나중에 조회.
+//   ⛔ E2E(PM_UI_SMOKE)는 PM_MUSIC_MCP_PIPE 를 준 때만 연다(로이 앱의 통로·토큰 파일을 건드리지 않게) · 무인 실행(HEADLESS)은 열지 않는다
+const MUSIC_MCP = { srv: null };
+function MAC() { return require('./core/music-ai-connect'); }   // 판매판에 없는 파일 — 부를 때만 읽는다
+function _musicNotify() { try { if (win && !win.isDestroyed()) win.webContents.send('music-changed'); } catch (_) {} }
+function _musicProject() {
+  const q = S.modes.longform;
+  const it = q.items.find((x) => x.id === q.activeId) || null;
+  if (!it || !it.parsed) return { selected: false, summary: '프라이밍 롱폼에서 고른 영상 대본이 없습니다(작업 순서에서 대본을 고르면 읽을 수 있습니다).' };
+  const ss = (it.parsed.projects || []).flatMap((p) => p.sentences || []);
+  const voiced = ss.filter((s) => s.ttsDurationSec > 0);
+  const chars = ss.reduce((a, s) => a + String(s.text || '').replace(/\s/g, '').length, 0);
+  const known = voiced.reduce((a, s) => a + s.ttsDurationSec, 0);
+  const restChars = ss.filter((s) => !(s.ttsDurationSec > 0)).reduce((a, s) => a + String(s.text || '').replace(/\s/g, '').length, 0);
+  const sec = Math.round(known + restChars / 6.5);   // 음성이 없는 문장 = 1초에 6.5자로 어림
+  const head = []; let n = 0;
+  for (const s of ss) { const t = String(s.text || '').trim(); if (!t) continue; head.push(t); n += t.length; if (n > 500) break; }
+  const title = it.parsed.fileTitle || (it.scriptPath ? path.basename(it.scriptPath).replace(/\.md$/i, '') : '대본');
+  return {
+    selected: true, title, channel: (it.settings && it.settings.presetName) || null, sentences: ss.length, characters: chars,
+    lengthSec: sec, lengthBasis: voiced.length === ss.length && ss.length ? '음성 길이 합' : voiced.length ? `음성 ${voiced.length}/${ss.length}문장 + 나머지 어림` : '글자 수 어림(1초 6.5자)',
+    opening: head.join(' ').slice(0, 600),
+    summary: `「${title}」 · 약 ${Math.floor(sec / 60)}분 ${sec % 60}초 · 문장 ${ss.length}`,
+  };
+}
+function _musicEngineState() { return musicSvc().status().then((s) => s.state).catch(() => 'unknown'); }
+const MUSIC_MCP_METHODS = {
+  hello: async (a) => { MAC().noteSeen(musicSvc().home, a && a.client, a && a.version); logToFile(`🎵 [음악 MCP] 연결됨 — ${String((a && a.client) || '?').slice(0, 40)}`); _musicNotify(); return { ok: true }; },
+  status: async () => {
+    const m = musicSvc(); const st = await m.status(); const why = m.gpuBusy();
+    const MPh = require('./core/music-phase');
+    const label = MPh.ENGINE_LABEL[st.state] || st.state;
+    return {
+      running: true, target: '이 PC', engine: st.state, engineLabel: label, busy: st.busy, activeSongs: m.activeCount(),
+      playlistRunning: !!m.runningPl(), gpuBlocked: why || null, canCreate: st.state === 'ready' && !why && !m.runningPl(),
+      license: '음악 생성 모델: ACE Music V1 Flash (https://acemusic.ai)',
+      summary: `생성 위치: 이 PC · 엔진: ${label}${why ? ` · ⛔ 그래픽카드로 ${why} 중(끝나면 요청)` : ''}${m.runningPl() ? ' · 플리 곡 줄이 도는 중' : ''}${st.state === 'off' ? ' — 앱 🎵 음악 탭에서 [▶ 엔진 켜기]를 눌러야 합니다' : ''}`,
+    };
+  },
+  project: async () => _musicProject(),
+  create: async (a = {}) => {
+    const args = { ...a, source: a.client || 'unknown' };
+    delete args.client; delete args.parentId;
+    const song = await musicSvc().create(args);
+    musicKick(); _musicNotify();
+    return MAC().jobView(song, await _musicEngineState());
+  },
+  job: async (a = {}) => { const m = musicSvc(); const s = m.view(m.get(String(a.jobId || ''))); return MAC().jobView(s, await _musicEngineState()); },
+  list: async (a = {}) => {
+    const m = musicSvc(); const lim = Math.max(1, Math.min(100, Number.isFinite(+a.limit) ? Math.floor(+a.limit) : 20));
+    const eng = await _musicEngineState(); const l = m.list();
+    const songs = l.songs.slice(0, lim).map((s) => MAC().jobView(s, eng));
+    return { total: l.songs.length, songs, log: l.log.slice(-10).map((x) => x.text), summary: `음악함 ${l.songs.length}곡${l.songs.length > songs.length ? `(최근 ${songs.length}곡)` : ''}` };
+  },
+  stop: async (a = {}) => { const m = musicSvc(); const s = await m.stop(String(a.jobId || ''), a.client); musicKick(); _musicNotify(); return MAC().jobView(s, await _musicEngineState()); },
+};
+async function _musicMcpStart() {
+  if (MUSIC_MCP.srv || HEADLESS || !feat('music')) return;
+  if (process.env.PM_UI_SMOKE && !process.env.PM_MUSIC_MCP_PIPE) return;
+  MUSIC_MCP.srv = await require('./core/mcp-bridge').startServer({ kind: 'music', tag: '음악 MCP', methods: MUSIC_MCP_METHODS, allow: () => licOk(), log: (t) => logToFile(t) });
+  if (MUSIC_MCP.srv) logToFile('🎵 [음악 MCP] AI 연결 통로를 열었습니다(이 PC 안에서만 · 공식 Claude·Codex 앱 → 이 PC 의 ACE Music)');
+}
+function _musicMcpScript() { return path.join(__dirname, 'mcp', 'music-mcp.js'); }
+// [AI 연결 설정] 창 — 복사용 설정 · 설정 파일에 들어 있나(읽기만) · 마지막 연결
+ipcMain.handle('music-ai-connect', () => ({
+  ...MAC().setup({ exe: process.execPath, script: _musicMcpScript() }),
+  checks: MAC().checks(), seen: MAC().loadSeen(musicSvc().home), pipeOpen: !!MUSIC_MCP.srv,
+}));
+ipcMain.handle('music-ai-copy', (_e, text) => { require('electron').clipboard.writeText(String(text || '').slice(0, 20000)); return true; });
+ipcMain.handle('music-draft-restore', () => {
+  const m = musicSvc(); const d = m.draftGet() || {};
+  const prev = d.prevDraft || {}; m.draftSave(prev); return prev;
+});
 
 
 // ── 출판(POD) — MD 원고 → 내지·표지 PDF ─────────────────────────────

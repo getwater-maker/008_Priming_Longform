@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld('api', {
   musicLink: (kind) => ipcRenderer.invoke('music-link', kind),
   musicDraftGet: () => ipcRenderer.invoke('music-draft-get'),
   musicDraftSave: (d) => ipcRenderer.invoke('music-draft-save', d),
+  musicDraftRestore: () => ipcRenderer.invoke('music-draft-restore'),
+  musicAiConnect: () => ipcRenderer.invoke('music-ai-connect'),
+  musicAiCopy: (t) => ipcRenderer.invoke('music-ai-copy', t),
   // 🎵 플리(v1.0.83 · P1)
   musicPlList: () => ipcRenderer.invoke('music-pl-list'),
   musicPlGet: (a) => ipcRenderer.invoke('music-pl-get', a),

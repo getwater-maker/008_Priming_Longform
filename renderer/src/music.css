@@ -85,3 +85,19 @@
 .pl-track-b { padding: 6px 0 4px 28px; }
 .pl-track audio { width: 100%; margin: 4px 0; }
 @media (max-width: 1100px) { .pl-view { grid-template-columns: 1fr; } }
+
+/* 🤖 AI 연결(v1.0.84 · 3단계) */
+.mu-from { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; padding: 6px 8px; font-size: var(--fs-sm); border: 1px solid var(--accent); border-radius: var(--r-sm); color: var(--base); }
+.mu-from button { padding: 2px 8px; font-size: var(--fs-sm); }
+.mu-src { margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: var(--fs-sm); font-weight: 400; border: 1px solid var(--line); color: var(--muted); }
+.mu-src-claude, .mu-src-codex { color: var(--accent); border-color: var(--accent); }
+.mai h3 { margin: 0 0 8px; }
+.mai h4 { margin: 14px 0 4px; font-size: var(--fs-md); }
+.mai code { font-size: var(--fs-sm); }
+.mai-state, .mai-seen { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; font-size: var(--fs-sm); margin: 6px 0; }
+.mai-ck.ok { color: var(--ok); } .mai-ck.no { color: var(--muted); }
+.mai-block { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); margin: 4px 0 6px; }
+.mai-bh { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.mai-bh button { padding: 2px 8px; font-size: var(--fs-sm); }
+.mai pre { margin: 0; padding: 8px; font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.mai-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
