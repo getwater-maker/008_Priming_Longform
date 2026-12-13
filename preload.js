@@ -20,6 +20,15 @@ contextBridge.exposeInMainWorld('api', {
   musicLink: (kind) => ipcRenderer.invoke('music-link', kind),
   musicDraftGet: () => ipcRenderer.invoke('music-draft-get'),
   musicDraftSave: (d) => ipcRenderer.invoke('music-draft-save', d),
+  // 🎵 플리(v1.0.83 · P1)
+  musicPlList: () => ipcRenderer.invoke('music-pl-list'),
+  musicPlGet: (a) => ipcRenderer.invoke('music-pl-get', a),
+  musicPlCreate: (a) => ipcRenderer.invoke('music-pl-create', a),
+  musicPlSave: (a) => ipcRenderer.invoke('music-pl-save', a),
+  musicPlPlan: (a) => ipcRenderer.invoke('music-pl-plan', a),
+  musicPlRun: (a) => ipcRenderer.invoke('music-pl-run', a),
+  musicPlStop: (a) => ipcRenderer.invoke('music-pl-stop', a),
+  musicPlImport: () => ipcRenderer.invoke('music-pl-import'),
   onMusicChanged: (cb) => { const h = () => cb(); ipcRenderer.on('music-changed', h); return () => ipcRenderer.removeListener('music-changed', h); },
   isSmoke: !!(typeof process !== 'undefined' && process.env && process.env.PM_UI_SMOKE),   // 🧪 E2E 실행 여부(TTS 없는 재생 멈춤 규칙을 기본 끄는 데 쓴다 — 켤 땐 localStorage pm.stopNoTts=1)
   isLab: !!(typeof process !== 'undefined' && process.env && process.env.PM_LAB),   // 🧪 Priming Lab(복제본) — 헤더 이름 표시

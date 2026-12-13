@@ -13404,6 +13404,8 @@ function musicSvc() {
   _music = new MusicService({
     log,
     defaultEnginePath: process.env.PM_MUSIC_HOME ? '' : aceHome,   // 🧪 시험은 진짜 엔진을 켜지 않는다
+    // 🧪 E2E 가짜 엔진 포트(PM_UI_SMOKE 일 때만 — 로이 PC 의 진짜 엔진(23765)을 시험이 건드리지 않게)
+    ports: process.env.PM_UI_SMOKE && Number(process.env.PM_MUSIC_PORT) > 0 ? [Number(process.env.PM_MUSIC_PORT), Number(process.env.PM_MUSIC_PORT)] : undefined,
     gpuBusy: () => {
       if (S.voiceDesignActive) return '보이스디자인';
       if (_lanePending.localGpu > 0 || _lanePending.tts > 0) return '음성·그림 만들기';
@@ -13418,7 +13420,7 @@ function musicSvc() {
       log('🎵 음악 엔진 켜는 중 — 모델을 올리는 데 몇 분 걸립니다');
     },
   });
-  if (_music.activeCount()) musicKick();   // 지난번에 만들던 곡 — 이어서 받는다
+  if (_music.activeCount() || _music.runningPl()) musicKick();   // 지난번에 만들던 곡·플리 줄 — 이어서
   return _music;
 }
 // 만드는 곡이 있는 동안만 3초마다 훑는다(탭을 보지 않아도 받기까지 끝난다) · 끝나면 화면에 알린다
@@ -13443,12 +13445,13 @@ ipcMain.handle('music-pick-engine', async () => {
 ipcMain.handle('music-status', () => musicSvc().status());
 ipcMain.handle('music-engine-start', () => musicSvc().engineStart());
 ipcMain.handle('music-engine-stop', () => musicSvc().engineStop());
-ipcMain.handle('music-list', () => { const m = musicSvc(); if (m.activeCount()) musicKick(); return m.list(); });
+ipcMain.handle('music-list', () => { const m = musicSvc(); if (m.activeCount() || m.runningPl()) musicKick(); return m.list(); });
 ipcMain.handle('music-create', async (_e, a = {}) => { const r = await musicSvc().create(a); musicKick(); return r; });
 ipcMain.handle('music-stop', async (_e, a = {}) => { const r = await musicSvc().stop(a.id); musicKick(); return r; });
-ipcMain.handle('music-play', async (_e, a = {}) => ({ file: await musicSvc().audioFile(a.id, 'mp3') }));
+ipcMain.handle('music-play', async (_e, a = {}) => ({ file: await musicSvc().playFile(a.id) }));
 ipcMain.handle('music-save', async (_e, a = {}) => {
-  const m = musicSvc(); const s = m.get(a.id); const fmt = a.format === 'wav' ? 'wav' : 'mp3';
+  const m = musicSvc(); const s = m.get(a.id);
+  const fmt = s.imported ? path.extname(s.file).slice(1).toLowerCase() : (a.format === 'wav' ? 'wav' : 'mp3');   // 가져온 곡 = 원본 형식(FLAC 등)
   const src = await m.audioFile(a.id, fmt);
   const name = (String(s.title || '음악').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 80) || '음악') + (s.version > 1 ? ` v${s.version}` : '');
   const out = await dialog.showSaveDialog(win, { title: '음악 파일 저장', defaultPath: path.join(app.getPath('music'), name + '.' + fmt), filters: [{ name: fmt.toUpperCase(), extensions: [fmt] }] });
@@ -13460,6 +13463,32 @@ ipcMain.handle('music-save', async (_e, a = {}) => {
 ipcMain.handle('music-folder', async () => { const dir = path.join(musicSvc().home, 'audio'); fs.mkdirSync(dir, { recursive: true }); await shell.openPath(dir); return true; });
 ipcMain.handle('music-draft-get', () => musicSvc().draftGet());
 ipcMain.handle('music-draft-save', (_e, d) => musicSvc().draftSave(d));
+// ── 🎵 플리(v1.0.83 · P1 — 카테고리·AI 곡 목록·여러 곡 줄·스킬 플리 가져오기 · 설계 docs/설계_플리영상_2026-12-13.md)
+//   저장·줄 = core/music-service(pl*) · 카테고리 = core/playlist-categories · 제작안 검증 = core/playlist-plan · Claude = 쓰임 이름 playlist
+ipcMain.handle('music-pl-list', () => musicSvc().plList());
+ipcMain.handle('music-pl-get', (_e, a = {}) => musicSvc().plView(a.id));
+ipcMain.handle('music-pl-create', (_e, a = {}) => musicSvc().plCreate(a));
+ipcMain.handle('music-pl-save', (_e, a = {}) => musicSvc().plSave(a.id, a.patch || {}));
+ipcMain.handle('music-pl-plan', async (_e, a = {}) => {
+  const m = musicSvc(); const pl = m.plGetRaw(a.id);
+  const PP = require('./core/playlist-plan'); const CA = require('./core/claude-api');
+  const form = { category: pl.category, concept: pl.concept, count: pl.count, trackSec: pl.trackSec, vocal: pl.vocal, title: pl.title };
+  const q = PP.buildAsk(form);
+  log(`🎵 플리 곡 목록 쓰기 — ${q.form.cat.name} · ${q.form.count}곡`);
+  const r = await CA.ask({ use: 'playlist', system: q.system, text: q.text, maxTokens: 16000, timeoutMs: 300000, label: '플리 곡 목록', log });
+  if (!r.ok) throw new Error(r.error);
+  const j = CA.parseJson(r.text);
+  return m.plApplyPlan(a.id, PP.parsePlan(j, form));
+});
+ipcMain.handle('music-pl-run', (_e, a = {}) => { const r = musicSvc().plRun(a.id, a.which); musicKick(); return r; });
+ipcMain.handle('music-pl-stop', async (_e, a = {}) => { const r = await musicSvc().plStop(a.id); musicKick(); return r; });
+ipcMain.handle('music-pl-import', async () => {
+  const aceHome = (() => { try { return require('./core/studio-env').ACE_MUSIC_HOME || ''; } catch (_) { return ''; } })();
+  const def = aceHome ? path.join(aceHome, 'playlist-auto', 'projects') : undefined;
+  const r = await dialog.showOpenDialog(win, { title: '스킬 플리 폴더(project.json 이 있는 곳) 고르기', defaultPath: def && fs.existsSync(def) ? def : undefined, properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return musicSvc().plImportSkill(r.filePaths[0]);
+});
 // 🔗 라이선스 의무(ACE Music v1 Flash Community License §3) — 생성·재생 화면과 앱 정보에 「ACE Music」 링크 · 주소는 여기 고정
 ipcMain.handle('music-link', (_e, kind) => { openLink(kind === 'license' ? 'https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE' : 'https://acemusic.ai'); return true; });
 

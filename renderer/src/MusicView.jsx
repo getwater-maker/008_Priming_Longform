@@ -3,6 +3,7 @@
 //   🔴 라이선스(ACE Music v1 Flash Community License §3): 이 화면에 「ACE Music」 링크(https://acemusic.ai)를 늘 보인다.
 import React, { useEffect, useRef, useState } from 'react';
 import MP from '../../core/music-phase.js';
+import PlaylistView from './PlaylistView.jsx';
 import './music.css';
 
 const api = window.api;
@@ -26,6 +27,9 @@ export default function MusicView() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const playGen = useRef(0);
+  // [곡] [플리] — 고른 쪽을 기억한다(v1.0.83 · P1)
+  const [sub, setSub] = useState(() => { try { return localStorage.getItem('pm-music-sub') === 'pl' ? 'pl' : 'song'; } catch { return 'song'; } });
+  const pickSub = (v) => { setSub(v); try { localStorage.setItem('pm-music-sub', v); } catch (_) {} };
 
   async function refresh() {
     const [s, l] = await Promise.all([api.musicStatus(), api.musicList()]);
@@ -82,6 +86,10 @@ export default function MusicView() {
   const engineBar = (
     <div className="mu-top" data-testid="music-top">
       <span className="mu-h">🎵 음악</span>
+      <span className="mu-seg mu-sub" role="tablist" aria-label="음악 작업">
+        <button type="button" role="tab" aria-selected={sub === 'song'} className={sub === 'song' ? 'on' : 'ghost'} onClick={() => pickSub('song')} data-testid="music-sub-song">곡</button>
+        <button type="button" role="tab" aria-selected={sub === 'pl'} className={sub === 'pl' ? 'on' : 'ghost'} onClick={() => pickSub('pl')} data-testid="music-sub-pl">플리</button>
+      </span>
       <label className="mu-where">생성 위치
         <select value="local" onChange={() => {}} data-testid="music-target">
           <option value="local">이 PC</option>
@@ -181,7 +189,9 @@ export default function MusicView() {
     <section className="music-view" data-testid="music-view">
       {engineBar}
       {msg && <p className="mu-msg" role="status">{msg}</p>}
-      <div className="mu-cols">{left}{mid}{right}</div>
+      {sub === 'pl'
+        ? <PlaylistView engineState={state} busy={busy} act={act} setMsg={setMsg} play={play} audio={audio} />
+        : <div className="mu-cols">{left}{mid}{right}</div>}
       <footer className="mu-log" data-testid="music-log">
         <span className="mu-ace-small">음악 생성 모델: <AceMusicLink>ACE Music</AceMusicLink> V1 Flash (ACE Music v1 Flash Community License · <a href="#" onClick={(e) => { e.preventDefault(); api.musicLink('license'); }}>라이선스</a>)</span>
         <span className="mu-log-h">기록</span>

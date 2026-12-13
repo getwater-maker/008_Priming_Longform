@@ -32,6 +32,7 @@ const USES = {
   book: '📖 책 소개·교정',
   mail: '📬 출판 메일 확인',
   bgm: '🎵 배경음악 고르기 · Pixabay 검색어',
+  playlist: '🎵 플리 곡 목록 쓰기',
   helper: '💬 프로그램에 묻기 (안 고르면 Sonnet)',
 };
 const _cleanUses = (u) => { const o = {}; for (const k of Object.keys(USES)) if (u && MODELS[u[k]]) o[k] = u[k]; return o; };

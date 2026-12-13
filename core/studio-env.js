@@ -9,5 +9,4 @@ module.exports = {
   SERVER_REF_DIR: 'D:/TTS_Model/ref-audio',  // 메인 PC 참조음성 라이브러리(서버 공용)
   KIE_BILLING_URL: 'https://kie.ai/billing', // 👑 관리자 kie 충전
   ACE_MUSIC_HOME: 'D:/AI_Models/ACE-Music-V1-Flash', // 🎵 이 PC 의 ACE Music V1 Flash(start.ps1) — 음악 탭 [엔진 켜기] 기본 폴더(v1.0.81)
-  ACE_MUSIC_HOME: 'D:/AI_Models/ACE-Music-V1-Flash', // 🎵 이 PC 의 ACE Music V1 Flash(start.ps1) — 음악 탭 [엔진 켜기] 기본 폴더(v1.0.81)
 };

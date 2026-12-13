@@ -11,17 +11,25 @@
  *   ⛔ 커버(score·SheetSage2 = CC BY-NC 비상업)는 부르지 않는다.
  * - 진행은 엔진이 준 사실만(상태 · 단계 이름 · 지금까지 만든 소리 길이) — ⛔ % 를 지어내지 않는다.
  * - 음악함 = 이 앱이 요청한 곡만(엔진 라이브러리 전체를 보이지 않는다 — 다른 도구가 만든 곡이 섞인다).
+ * - 🎵 플리(v1.0.83 · P1 · 설계 docs/설계_플리영상_2026-12-13.md): playlists/<id>/playlist.json — 곡 순서·곡 칸만 가진다.
+ *   곡 파일은 음악함 하나(song id 로 가리킴) · 여러 곡 줄(run)은 poll 이 한 곡씩 보낸다(엔진은 한 번에 한 곡)
+ *   · 끊기면(엔진 꺼짐·실패) 다시 켠 뒤 남은 곡부터 · 한 곡은 한 줄에서 두 번까지 다시 보낸다.
+ *   · 스킬 플리 가져오기 = 그 폴더를 읽기만 하고 곡 파일은 audio/ 로 **복사**(원본 불변).
  */
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const PP = require('./playlist-plan');
+const PC = require('./playlist-categories');
 
 const PORT_FIRST = 23765, PORT_LAST = 23784;          // API.md: 23765 이 막히면 23784 까지 다음 빈 포트
 const ACTIVE = new Set(['created', 'queued', 'running', 'pausing', 'paused']);
 const ENGINE_ID = /^[a-f0-9]{32}$/;                     // API.md: 노래 ID = 16진 32자
 const LOG_MAX = 200;
 const KIND = { bgm: '배경음악', vocal: '보컬곡' };
+const PL_TRIES = 2;                                     // 한 줄에서 한 곡을 보내는 최대 횟수(엔진이 꺼져 실패한 곡을 한 번 더)
+const AUDIO_EXT = ['mp3', 'wav', 'flac'];
 
 function atomicJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -72,13 +80,14 @@ function engineState(info) {
 }
 
 class MusicService {
-  constructor({ home, fetchImpl, log, gpuBusy, spawnEngine, defaultEnginePath } = {}) {
+  constructor({ home, fetchImpl, log, gpuBusy, spawnEngine, defaultEnginePath, ports } = {}) {
     this.home = home || process.env.PM_MUSIC_HOME || path.join(os.homedir(), '.priming-maker', 'music');
     this.fetch = fetchImpl || ((...a) => fetch(...a));
     this.log = log || (() => {});
     this.gpuBusy = gpuBusy || (() => null);
     this.spawnEngine = spawnEngine || null;
     this.defaultEnginePath = defaultEnginePath || '';
+    this.ports = Array.isArray(ports) && ports.length === 2 ? ports.map(Number) : [PORT_FIRST, PORT_LAST];   // 🧪 E2E 가짜 엔진만 바꾼다
     this.base = '';                 // 찾은 엔진 주소(포트가 옮겨 갈 수 있다)
     this.starting = 0;              // [엔진 켜기]를 누른 시각(ms) — 응답이 올 때까지 「엔진 시작 중」
     this.live = new Map();          // 곡 id → { seq, stage, audioSec, error } (메모리 — 진행 표시용)
@@ -87,6 +96,14 @@ class MusicService {
     const lib = readJson(this.file('library.json'), { songs: [], log: [] });
     this.songs = Array.isArray(lib.songs) ? lib.songs : [];
     this.history = Array.isArray(lib.log) ? lib.log : [];
+    this.pls = new Map();           // 플리 id → 기록
+    this.plWait = '';               // 줄이 기다리는 까닭(화면 표시 · 메모리)
+    try {
+      for (const d of fs.readdirSync(path.join(this.home, 'playlists'))) {
+        const pl = readJson(path.join(this.home, 'playlists', d, 'playlist.json'), null);
+        if (pl && pl.id === d) this.pls.set(d, pl);
+      }
+    } catch (e) { if (e.code !== 'ENOENT') throw e; }
   }
   file(name) { return path.join(this.home, name); }
   persist() { atomicJson(this.file('library.json'), { v: 1, songs: this.songs, log: this.history.slice(-LOG_MAX) }); }
@@ -132,7 +149,7 @@ class MusicService {
     };
     if (this.base && await tryPort(Number(this.base.split(':').pop()))) return this.base;
     this.base = '';
-    for (let p = PORT_FIRST; p <= PORT_LAST; p++) { const b = await tryPort(p); if (b) { this.base = b; return b; } }
+    for (let p = this.ports[0]; p <= this.ports[1]; p++) { const b = await tryPort(p); if (b) { this.base = b; return b; } }
     return '';
   }
   async status() {
@@ -157,6 +174,7 @@ class MusicService {
     return { ...st, state: 'starting' };
   }
   async engineStop() {
+    if (this.runningPl()) throw new Error('플리 곡을 만드는 줄이 돌고 있습니다 — 플리 화면에서 [멈춤]을 먼저 누르세요.');
     if (this.activeCount()) throw new Error('만드는 곡이 있어 엔진을 끌 수 없습니다. 먼저 [중지]하세요.');
     await this._post('/api/shutdown', {}, 8000);
     this.starting = 0;
@@ -175,8 +193,12 @@ class MusicService {
   list() { return { songs: this.songs.map((s) => this.view(s)), log: this.history.slice(-60) }; }
 
   async create(a = {}) {
+    if (this.runningPl()) throw new Error('플리 곡을 만드는 줄이 돌고 있습니다 — 끝나거나 [멈춤] 뒤에 만드세요(엔진은 한 번에 한 곡).');
+    return this._submit(normRequest(a), a.parentId || null, {});
+  }
+  /** 엔진에 한 곡 보내기(곡 화면 create · 플리 줄 공용) — req = normRequest 꼴({title,purpose,kind,mood,instruments,lyrics,duration,seed,caption,body}) */
+  async _submit(req, parentId, extra) {
     if (this.creating) throw new Error('앞 요청을 보내는 중입니다.');
-    const req = normRequest(a);
     const why = this.gpuBusy();
     if (why) throw new Error(`지금 이 PC 의 그래픽카드로 ${why} 중입니다 — 끝난 뒤 음악을 만드세요(같이 돌리면 메모리가 모자랍니다).`);
     this.creating = true;
@@ -184,7 +206,7 @@ class MusicService {
       const st = await this.status();
       if (st.state !== 'ready') throw new Error(st.state === 'off' ? '음악 엔진이 꺼져 있습니다 — [엔진 켜기]를 누르세요.' : '음악 엔진이 아직 준비되지 않았습니다(모델을 올리는 중) — 잠시 뒤 다시 누르세요.');
       let parent = null;
-      if (a.parentId) parent = this.get(a.parentId);
+      if (parentId) parent = this.get(parentId);
       const r = await this._post('/api/sessions', req.body, 30000);
       if (!r || !ENGINE_ID.test(String(r.id || ''))) throw new Error('음악 엔진이 곡 번호를 주지 않았습니다.');
       const root = parent ? (parent.root || parent.id) : r.id;
@@ -195,7 +217,7 @@ class MusicService {
         purpose: req.purpose, kind: req.kind, mood: req.mood, instruments: req.instruments, lyrics: req.lyrics,
         duration: req.duration, seed: (r.options && Number.isInteger(r.options.seed)) ? r.options.seed : req.seed,
         caption: req.caption, status: String(r.status || 'queued'), phase: 'engine', seconds: 0,
-        createdAt: new Date().toISOString(), doneAt: '', file: '', error: '',
+        createdAt: new Date().toISOString(), doneAt: '', file: '', error: '', ...(extra || {}),
       };
       this.songs.unshift(song);
       this.note(`요청: ${title}${version > 1 ? ` v${version}` : ''} (${KIND[req.kind]} · ${req.duration}초)`);
@@ -218,9 +240,13 @@ class MusicService {
   }
 
   /** 진행 중인 곡을 한 번 훑는다(main 이 몇 초마다 — 탭을 보지 않아도 받기까지 끝난다). */
-  async poll() {
+  poll() {   // 겹친 호출(몇 초마다 + 화면 목록 요청)은 하나로 — 안 묶으면 같은 곡을 두 번 마무리한다(받기·「완료」 기록 두 번)
+    if (!this._pollP) this._pollP = this._poll().finally(() => { this._pollP = null; });
+    return this._pollP;
+  }
+  async _poll() {
     const act = this.songs.filter((s) => s.phase !== 'done');
-    if (!act.length) return { active: 0 };
+    if (!act.length) { const t = await this._runTick(); return { active: this.runningPl() ? 1 : 0, changed: t }; }
     const base = await this.findBase();
     let changed = false;
     for (const s of act) {
@@ -239,6 +265,13 @@ class MusicService {
         }
         const st = String(page.status || s.status);
         if (st !== s.status || s.phase === 'engine') { s.status = st; s.phase = ACTIVE.has(st) ? 'gen' : s.phase; changed = true; }
+        // 엔진을 껐다 켜면 만들던 곡은 사라지지 않고 「paused」로 남는다(실측 v1.0.83 · API.md 「resume continues it」).
+        //   이 앱은 곡을 멈춰 두지 않으므로 paused = 끊긴 곡 → 이어 만들게 한다(30초에 한 번만 부탁).
+        if (st === 'paused' && !(lv.resumeAt && Date.now() - lv.resumeAt < 30000)) {
+          lv.resumeAt = Date.now();
+          try { await this._post('/api/sessions/' + s.id + '/resume', {}, 15000); this.note(`이어 만들기: ${s.title} (엔진이 다시 켜진 뒤)`); this.log('🎵 음악 이어 만들기 — 엔진이 다시 켜진 뒤 멈춰 있던 곡'); changed = true; }
+          catch (e) { lv.error = '이어 만들기 실패: ' + e.message; }
+        }
         if (st === 'complete' || st === 'stopped') { s.phase = 'download'; changed = true; changed = (await this._finish(s, lv)) || changed; }
         else if (st === 'failed') {
           s.phase = 'done'; s.error = lv.error || '음악 엔진이 실패를 알렸습니다'; s.doneAt = new Date().toISOString();
@@ -252,7 +285,8 @@ class MusicService {
       }
     }
     if (changed) this.persist();
-    return { active: this.activeCount(), changed };
+    if (!this.activeCount()) changed = (await this._runTick()) || changed;   // 방금 끝났으면 줄의 다음 곡을 바로
+    return { active: this.activeCount() + (this.runningPl() ? 1 : 0), changed };
   }
   async _finish(s, lv) {
     try {
@@ -274,7 +308,13 @@ class MusicService {
   /** 곡 파일(이 PC 음악함 폴더) — 없으면 엔진에서 받는다. */
   async audioFile(id, format = 'mp3', fromPoll = false) {
     const s = this.get(id);
-    if (!['mp3', 'wav'].includes(format)) throw new Error('지원하지 않는 파일 형식');
+    if (!AUDIO_EXT.includes(format)) throw new Error('지원하지 않는 파일 형식');
+    if (s.imported) {   // 스킬에서 가져온 곡 — 엔진에 없다. 복사해 둔 원본 형식 그대로만
+      if (path.extname(s.file).slice(1).toLowerCase() !== format) throw new Error(`가져온 곡은 원본 형식(${path.extname(s.file).slice(1).toUpperCase()})으로만 저장됩니다.`);
+      if (!fs.existsSync(s.file)) throw new Error('가져온 곡 파일이 음악함 폴더에 없습니다.');
+      return s.file;
+    }
+    if (format === 'flac') throw new Error('엔진에서 받는 곡은 MP3·WAV 입니다.');
     if (!fromPoll && s.phase !== 'done') throw new Error('아직 만드는 중입니다.');
     const dest = path.join(this.home, 'audio', s.id + '.' + format);
     if (fs.existsSync(dest) && fs.statSync(dest).size > 0) return dest;
@@ -296,7 +336,207 @@ class MusicService {
     this.downloads.set(key, task);
     try { return await task; } finally { this.downloads.delete(key); }
   }
+  /** 재생할 파일 — 만든 곡 = MP3 · 가져온 곡 = 복사해 둔 원본 */
+  async playFile(id) { const s = this.get(id); return s.imported ? this.audioFile(id, path.extname(s.file).slice(1).toLowerCase()) : this.audioFile(id, 'mp3'); }
+
+  // ── 🎵 플리(P1) ─────────────────────────────────────
+  plFile(id) { return path.join(this.home, 'playlists', id, 'playlist.json'); }
+  plGetRaw(id) { const p = this.pls.get(String(id)); if (!p) throw new Error('없는 플리입니다.'); return p; }
+  plPersist(pl) { pl.updatedAt = new Date().toISOString(); atomicJson(this.plFile(pl.id), pl); }
+  runningPl() { for (const p of this.pls.values()) if (p.run && p.run.active) return p; return null; }
+  _good(s) { return !!(s && s.phase === 'done' && s.status === 'complete' && s.file); }
+  _song(id) { return id ? this.songs.find((x) => x.id === id) || null : null; }
+  /** 곡 칸 하나의 상태 — none(아직) · queued(줄에서 기다림) · 곡 단계(waiting·running…) · done · failed · stopped */
+  _trackView(pl, t) {
+    const s = this._song(t.songId);
+    const inRun = !!(pl.run && pl.run.active && pl.run.keys.includes(t.key));
+    let state = 'none';
+    if (s) state = s.phase !== 'done' ? 'active' : this._good(s) ? 'done' : s.status === 'stopped' ? 'stopped' : 'failed';
+    if (inRun && state !== 'active' && (state !== 'done' || t.redo) && !(t.tries >= PL_TRIES && (state === 'failed' || state === 'stopped'))) state = 'queued';
+    const versions = this.songs.filter((x) => x.playlist === pl.id && x.track === t.key).length;
+    return { ...t, state, song: s ? this.view(s) : null, versions };
+  }
+  plView(id) {
+    const pl = this.plGetRaw(id);
+    const tracks = pl.tracks.map((t) => this._trackView(pl, t));
+    const total = tracks.reduce((a, t) => a + (t.song && this._good(t.song) ? Number(t.song.seconds) || 0 : 0), 0);
+    const target = tracks.reduce((a, t) => a + (Number(t.duration) || 0), 0);
+    const cat = PC.byId(pl.category);
+    return { ...pl, tracks, total, target, done: tracks.filter((t) => t.state === 'done').length, catName: cat ? cat.name : '', wait: pl.run && pl.run.active ? this.plWait : '' };
+  }
+  plList() {
+    return [...this.pls.values()].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .map((p) => { const v = this.plView(p.id); return { id: p.id, title: p.title, category: p.category, catName: v.catName, count: p.tracks.length, done: v.done, total: v.total, running: !!(p.run && p.run.active), imported: !!p.source, createdAt: p.createdAt }; });
+  }
+  plCreate(a = {}) {
+    const cat = PC.byId(a.category);
+    if (!cat) throw new Error('카테고리를 고르세요.');
+    const id = 'pl' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+    const pl = { v: 1, id, title: String(a.title || cat.name).trim().slice(0, 80), category: cat.id, concept: '', count: 10, trackSec: 150, vocal: cat.vocal,
+      tracks: [], run: null, source: null, createdAt: new Date().toISOString(), updatedAt: '' };
+    this.pls.set(id, pl); this.plPersist(pl);
+    this.note(`플리 만들기: ${pl.title} (${cat.id}. ${cat.name})`); this.persist();
+    return this.plView(id);
+  }
+  /** 제작안·곡 칸 저장. 곡 목록은 key 로 맞춰 만든 곡(songId)을 이어받는다. 줄이 도는 동안엔 곡 목록을 고치지 않는다. */
+  plSave(id, patch = {}) {
+    const pl = this.plGetRaw(id);
+    if (patch.title != null) pl.title = String(patch.title).trim().slice(0, 80) || pl.title;
+    if (patch.concept != null) pl.concept = String(patch.concept).slice(0, PP.LIMITS.concept);
+    if (patch.category != null && PC.byId(patch.category)) pl.category = Number(patch.category);
+    if (patch.count != null) pl.count = Math.max(1, Math.min(PP.LIMITS.tracks, Math.round(Number(patch.count)) || 1));
+    if (patch.trackSec != null) pl.trackSec = Math.max(PP.DUR_MIN, Math.min(PP.DUR_MAX, Math.round(Number(patch.trackSec)) || 150));
+    if (patch.vocal != null && ['vocal', 'bgm', 'mixed'].includes(patch.vocal)) pl.vocal = patch.vocal;
+    if (Array.isArray(patch.tracks)) {
+      if (pl.run && pl.run.active) throw new Error('곡을 만드는 중에는 곡 목록을 고칠 수 없습니다 — [멈춤] 뒤에 고치세요.');
+      if (patch.tracks.length > PP.LIMITS.tracks) throw new Error(`곡은 ${PP.LIMITS.tracks}곡까지입니다.`);
+      const old = new Map(pl.tracks.map((t) => [t.key, t]));
+      pl.tracks = patch.tracks.map((t) => {
+        const o = (t && t.key && old.get(t.key)) || {};
+        return {
+          key: o.key || 't' + crypto.randomBytes(4).toString('hex'),
+          title: String((t && t.title) || '').slice(0, PP.LIMITS.title), description: String((t && t.description) || '').slice(0, PP.LIMITS.desc),
+          lyrics: String((t && t.lyrics) || '').slice(0, PP.LIMITS.lyrics), duration: Number(t && t.duration) || pl.trackSec,
+          seed: t && t.seed !== '' && t.seed != null ? t.seed : '', songId: o.songId || null, tries: o.tries || 0, redo: false,
+        };
+      });
+    }
+    this.plPersist(pl);
+    return this.plView(id);
+  }
+  /** AI 제작안 적용(곡 목록을 통째로 바꾼다 — 만든 곡은 음악함에 그대로 남는다) */
+  plApplyPlan(id, plan) {
+    const pl = this.plGetRaw(id);
+    if (pl.run && pl.run.active) throw new Error('곡을 만드는 중에는 곡 목록을 바꿀 수 없습니다.');
+    if (plan.concept) pl.concept = plan.concept;
+    pl.tracks = [];
+    this.plPersist(pl);
+    const v = this.plSave(id, { tracks: plan.tracks });
+    this.note(`AI 곡 목록: ${pl.title} · ${plan.tracks.length}곡`); this.persist();
+    return v;
+  }
+  /** 줄 시작 — which = 'sample'(대표 곡: 아직 없는 앞 2곡) · 'rest'(아직 없는 곡 전부) · {key, redo}(한 곡 · redo = 새 버전) */
+  plRun(id, which) {
+    const pl = this.plGetRaw(id);
+    const other = this.runningPl();
+    if (other && other.id !== pl.id) throw new Error(`다른 플리(「${other.title}」) 곡을 만드는 중입니다 — 엔진은 한 번에 한 곡입니다.`);
+    if (!pl.tracks.length) throw new Error('곡 목록이 비었습니다 — 제작안에서 곡 목록을 먼저 만드세요.');
+    pl.tracks.forEach((t, i) => PP.normTrack(t, i));   // 틀린 칸이 있으면 시작 전에 알린다(몇 번 곡인지)
+    const missing = pl.tracks.filter((t) => !this._good(this._song(t.songId)));
+    let keys;
+    if (which && typeof which === 'object' && which.key) {
+      const t = pl.tracks.find((x) => x.key === which.key); if (!t) throw new Error('없는 곡 칸입니다.');
+      if (which.redo) t.redo = true;
+      else if (this._good(this._song(t.songId))) throw new Error('이미 만든 곡입니다 — 새 버전은 [↻ 다시]를 누르세요.');
+      keys = [t.key];
+    } else if (which === 'sample') keys = missing.slice(0, 2).map((t) => t.key);
+    else keys = missing.map((t) => t.key);
+    if (!keys.length) throw new Error('새로 만들 곡이 없습니다 — 모두 만들었습니다.');
+    const prev = pl.run && pl.run.active ? pl.run.keys : [];
+    for (const t of pl.tracks) if (keys.includes(t.key)) t.tries = 0;
+    pl.run = { active: true, keys: [...new Set([...prev, ...keys])], startedAt: (pl.run && pl.run.active && pl.run.startedAt) || new Date().toISOString() };
+    this.plPersist(pl);
+    this.note(`플리 곡 만들기 시작: ${pl.title} · ${keys.length}곡`); this.persist();
+    this.log(`🎵 플리 곡 만들기 — ${keys.length}곡`);
+    return this.plView(id);
+  }
+  /** 줄 멈춤 — 지금 만드는 곡도 중지한다(만든 데까지는 남는다). */
+  async plStop(id) {
+    const pl = this.plGetRaw(id);
+    if (!pl.run || !pl.run.active) return this.plView(id);
+    pl.run.active = false; this.plWait = '';
+    for (const t of pl.tracks) t.redo = false;
+    this.plPersist(pl);
+    const cur = pl.tracks.map((t) => this._song(t.songId)).find((s) => s && s.phase !== 'done');
+    if (cur) { try { await this.stop(cur.id); } catch (_) {} }
+    this.note(`플리 곡 만들기 멈춤: ${pl.title}`); this.persist();
+    return this.plView(id);
+  }
+  /** 줄의 다음 곡 보내기(poll 이 부른다) — 보낸 게 있거나 줄이 끝나면 true */
+  async _runTick() {
+    const pl = this.runningPl();
+    if (!pl || this.activeCount() || this.creating) return false;
+    const next = pl.tracks.find((t) => {
+      if (!pl.run.keys.includes(t.key)) return false;
+      const s = this._song(t.songId);
+      if (this._good(s) && !t.redo) return false;
+      return (t.tries || 0) < PL_TRIES || t.redo;
+    });
+    if (!next) {
+      pl.run.active = false; this.plWait = '';
+      const failed = pl.tracks.filter((t) => pl.run.keys.includes(t.key) && !this._good(this._song(t.songId)));
+      this.plPersist(pl);
+      this.note(`플리 곡 만들기 끝: ${pl.title}${failed.length ? ` · 못 만든 곡 ${failed.length}` : ''}`); this.persist();
+      this.log(`🎵 플리 곡 만들기 끝${failed.length ? ` — 못 만든 곡 ${failed.length}곡` : ''}`);
+      return true;
+    }
+    const why = this.gpuBusy();
+    if (why) { this.plWait = `그래픽카드로 ${why} 중 — 끝나면 이어서 만듭니다`; return false; }
+    const st = await this.status();
+    if (st.state !== 'ready') { this.plWait = st.state === 'off' ? '음악 엔진이 꺼져 있습니다 — 켜면 남은 곡부터 이어서 만듭니다' : '음악 엔진 준비 중 — 준비되면 이어서 만듭니다'; return false; }
+    const i = pl.tracks.indexOf(next);
+    let n;
+    try { n = PP.normTrack(next, i); } catch (e) { next.tries = PL_TRIES; this.plWait = e.message; this.plPersist(pl); return true; }
+    const req = { title: n.title, purpose: pl.title, kind: n.kind, mood: n.description, instruments: '', lyrics: n.lyrics, duration: n.duration, seed: n.seed, caption: n.body.caption, body: n.body };
+    const parent = next.redo && this._song(next.songId) ? next.songId : null;
+    try {
+      const song = await this._submit(req, parent, { playlist: pl.id, track: next.key });
+      next.songId = song.id; next.tries = next.redo ? 1 : (next.tries || 0) + 1; next.redo = false; this.plWait = '';
+      this.plPersist(pl);
+      return true;
+    } catch (e) { this.plWait = e.message; return false; }
+  }
+  /**
+   * 🔁 스킬(루드 플리) 프로젝트 폴더 가져오기 — 읽기만 한다(project.json · 기획/음악요청.json · 음악/state.json · 완성/곡목록.txt).
+   * 곡 파일은 audio/ 로 복사(원본 불변) · 순서 = 곡목록.txt(본편 순서) > 요청 순서.
+   */
+  plImportSkill(dir) {
+    dir = String(dir || '');
+    if (!fs.existsSync(path.join(dir, 'project.json'))) throw new Error('스킬 플리 폴더가 아닙니다(project.json 없음).');
+    for (const p of this.pls.values()) if (p.source && p.source.dir && path.resolve(p.source.dir) === path.resolve(dir)) throw new Error(`이미 가져온 플리입니다: 「${p.title}」`);
+    const proj = readJson(path.join(dir, 'project.json'), {});
+    const req = readJson(path.join(dir, '기획', '음악요청.json'), { tracks: [] });
+    const state = readJson(path.join(dir, '음악', 'state.json'), { tracks: {} });
+    const reqTracks = Array.isArray(req.tracks) ? req.tracks : [];
+    const rows = reqTracks.map((t, i) => ({ t, st: (state.tracks || {})[String(i + 1)] || null }));
+    // 본편 순서(곡목록.txt 「00:00 01. 제목」) — 있으면 그 순서로
+    let order = [];
+    try { order = fs.readFileSync(path.join(dir, '완성', '곡목록.txt'), 'utf8').split(/\r?\n/).map((l) => (l.match(/^\S+\s+\d+\.\s*(.+)$/) || [])[1]).filter(Boolean).map((x) => x.trim()); } catch (_) {}
+    const rank = (r) => { const k = order.indexOf(String(r.t.title || '').trim()); return k < 0 ? 1000 + rows.indexOf(r) : k; };
+    rows.sort((a, b) => rank(a) - rank(b));
+    const cat = PC.byId(proj.category_id) || PC.byId(6);
+    const id = 'pl' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+    const tracks = []; let copied = 0;
+    for (const { t, st } of rows) {
+      const key = 't' + crypto.randomBytes(4).toString('hex');
+      let songId = null;
+      if (st && st.status === 'complete' && st.file && fs.existsSync(st.file)) {
+        const ext = path.extname(st.file).slice(1).toLowerCase();
+        if (AUDIO_EXT.includes(ext)) {
+          songId = 'imp' + crypto.randomBytes(14).toString('hex');
+          const dest = path.join(this.home, 'audio', songId + '.' + ext);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.copyFileSync(st.file, dest); copied++;
+          const at = fs.statSync(st.file).mtime.toISOString();
+          this.songs.push({ id: songId, root: songId, parentId: null, version: 1, title: String(t.title || st.title || '').slice(0, 80), purpose: String(proj.project_name || ''),
+            kind: (t.lyrics || '').trim() ? 'vocal' : 'bgm', mood: String(t.description || ''), instruments: '', lyrics: String(t.lyrics || ''), duration: Number(t.duration) || 0,
+            seed: st.seed != null ? st.seed : (t.seed != null ? t.seed : null), caption: String(t.description || ''), status: 'complete', phase: 'done',
+            seconds: Math.round((Number(st.seconds) || 0) * 10) / 10, createdAt: at, doneAt: at, file: dest, error: '', imported: true, playlist: id, track: key });
+        }
+      }
+      tracks.push({ key, title: String(t.title || '').slice(0, 80), description: String(t.description || '').slice(0, PP.LIMITS.desc), lyrics: String(t.lyrics || '').slice(0, PP.LIMITS.lyrics),
+        duration: Number(t.duration) || 150, seed: t.seed != null ? t.seed : '', songId, tries: 0, redo: false });
+    }
+    if (!tracks.length) throw new Error('가져올 곡 목록이 없습니다(기획/음악요청.json).');
+    const pl = { v: 1, id, title: String(proj.project_name || path.basename(dir)).slice(0, 80), category: cat.id, concept: String(proj.concept || '').slice(0, PP.LIMITS.concept),
+      count: tracks.length, trackSec: Math.round(tracks.reduce((a, t) => a + t.duration, 0) / tracks.length), vocal: tracks.every((t) => t.lyrics.trim()) ? 'vocal' : tracks.some((t) => t.lyrics.trim()) ? 'mixed' : 'bgm',
+      tracks, run: null, source: { kind: 'skill', dir, importedAt: new Date().toISOString() }, createdAt: new Date().toISOString(), updatedAt: '' };
+    this.pls.set(id, pl); this.plPersist(pl);
+    this.note(`스킬 플리 가져오기: ${pl.title} · ${tracks.length}곡(파일 ${copied}개 복사)`); this.persist();
+    this.log(`🎵 스킬 플리 가져오기 — ${tracks.length}곡 · 파일 ${copied}개 복사(원본 그대로)`);
+    return this.plView(id);
+  }
 }
 async function _errText(r) { try { const t = await r.text(); return t ? ': ' + t.slice(0, 200) : ''; } catch { return ''; } }
 
-module.exports = { MusicService, normRequest, engineState, ACTIVE, KIND, PORT_FIRST, PORT_LAST };
+module.exports = { MusicService, normRequest, engineState, ACTIVE, KIND, PORT_FIRST, PORT_LAST, PL_TRIES };

@@ -62,7 +62,7 @@ const FEATURES = {
   // 🤖 Claude 연결(MCP · v1.0.77 읽기 · v1.0.78 만들기와 허락 · docs/기획_MCP연결_2026-12-09.md) — 로이판만(회원판은 로이 결정 뒤)
   mcp:          { label: '🤖 Claude 연결(MCP)', editions: S, files: ['mcp/', 'core/mcp-bridge.js', 'core/mcp-requests.js'], channels: [/^mcp-/] },
   // 🎵 음악 탭(v1.0.81 · 로이 2026-12-13 · ACE Music V1 Flash 로컬 생성) — 지금은 로이판만 · 회원판은 7단계(설치·배포·약관 §5.2)에서 연다
-  music:        { label: '🎵 음악', editions: S, files: ['core/music-service.js', 'core/music-phase.js'], channels: [/^music-/] },
+  music:        { label: '🎵 음악', editions: S, files: ['core/music-service.js', 'core/music-phase.js', 'core/playlist-categories.js', 'core/playlist-plan.js'], channels: [/^music-/] },
   monitorOff:   { label: '🌙 모니터 끄기', editions: S, files: [], channels: [/^monitor-off$/] },
   qwenDesign:   { label: '🎨 보이스디자인', editions: S, files: ['core/qwen-design.js'], channels: [/qwen-design/] },
   omniServer:   { label: '🖧 메인 PC 음성 서버', editions: S, files: ['core/studio-env.js'] },

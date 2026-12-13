@@ -41,6 +41,8 @@ fs.writeFileSync(SCRIPT_PATH, ['# 음악 탭 세계 점검', '', '## 1. 도입',
 
     await win.click('[data-testid="music-tab"]');
     await win.waitForSelector('[data-testid="music-view"]', { timeout: 5000 });
+    await win.click('[data-testid="music-sub-song"]');   // [곡][플리] 고른 쪽은 기억된다(시험 저장 공간을 플리 E2E 와 같이 쓴다)
+    await win.waitForSelector('[data-testid="music-request"]', { timeout: 5000 });
     ok(await win.locator('[data-testid="music-request"]').isVisible() && await win.locator('[data-testid="music-progress"]').isVisible() && await win.locator('[data-testid="music-library"]').isVisible(), '음악 화면 3칸(제작 요청 · 진행·미리듣기 · 내 음악함)');
     ok(await win.locator('select[title^="채널(프리셋)"]').count() === 0, '음악 화면에선 채널 고르개 없음');
     ok(await win.locator('[data-testid="menus"]').count() === 0, '음악 화면에선 영상 메뉴 줄 없음');
