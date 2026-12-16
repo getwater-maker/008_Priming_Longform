@@ -38,6 +38,10 @@ function pickEmbeds(frameUrls, extra) {
   return out;
 }
 
+/** 네이버 카페·블로그 글 주소인가 — 받기(stt-from-url)가 이 주소면 글 속 영상을 찾아 바꿔 넣는다(v1.0.86). */
+const ARTICLE_RE = /^https?:\/\/(?:m\.)?(?:cafe|blog)\.naver\.com\//i;
+function isArticleUrl(url) { return ARTICLE_RE.test(String(url || '').trim()); }
+
 /** 열 글 주소 — http·https 만. 사람 말로 거절한다. */
 function pageUrlOf(value) {
   const s = String(value || '').trim();
@@ -47,4 +51,4 @@ function pageUrlOf(value) {
   return u.href;
 }
 
-module.exports = { embedOf, pickEmbeds, pageUrlOf, VIMEO_PLAYER_RE, YT_EMBED_RE };
+module.exports = { embedOf, pickEmbeds, pageUrlOf, isArticleUrl, ARTICLE_RE, VIMEO_PLAYER_RE, YT_EMBED_RE };

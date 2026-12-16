@@ -36,9 +36,19 @@ const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
 ok(/ipcMain\.handle\('dl-find-embed'/.test(main) && /dlFindEmbed:/.test(pre), 'IPC dl-find-embed · preload dlFindEmbed');
 ok(/fromPartition\('persist:dl-embed'\)/.test(main), '🔒 전용 저장 공간(앱 쿠키와 섞지 않는다)');
 ok(/setPermissionRequestHandler\(\(_wc, _perm, cb\) => cb\(false\)\)/.test(main) && /will-download', \(ev\) => ev\.preventDefault\(\)/.test(main), '🔒 권한 요청·다운로드 거절');
-const blk = main.slice(main.indexOf("ipcMain.handle('dl-find-embed'"), main.indexOf("ipcMain.handle('ytdlp-update'"));
+const blk = main.slice(main.indexOf('async function _findEmbeds('), main.indexOf("ipcMain.handle('ytdlp-update'"));
 ok(blk.length > 0 && !/executeJavaScript/.test(blk), '🔒 페이지 안에서 스크립트를 돌리지 않는다(프레임 주소만)');
 ok(/sandbox: true/.test(blk) && /nodeIntegration: false/.test(blk), '🔒 창은 sandbox · node 없음');
+
+console.log('[4] 받기에 카페·블로그 글 주소를 그대로 넣어도 된다(v1.0.86)');
+ok(EF.isArticleUrl('https://cafe.naver.com/f-e/cafes/31807152/articles/277?boardtype=L&menuid=35&referrerAllArticles=false'), '🔑 로이가 넣는 카페 글 주소');
+ok(EF.isArticleUrl(' https://m.cafe.naver.com/ca-fe/web/cafes/1/articles/2') && EF.isArticleUrl('https://blog.naver.com/abc/123'), '모바일 카페 · 블로그');
+ok(!EF.isArticleUrl('https://player.vimeo.com/video/1') && !EF.isArticleUrl('https://www.youtube.com/watch?v=abc') && !EF.isArticleUrl('https://naver.com/cafe.naver.com/'), '판정력: 영상 주소·다른 사이트는 아니다');
+ok(/ipcMain\.handle\('dl-find-embed', \(_e, args = \{\}\) => _findEmbeds\(args\.url\)\)/.test(main), '「🔎 찾기」 단추와 받기가 같은 _findEmbeds 한 곳');
+const stt = main.slice(main.indexOf("ipcMain.handle('stt-from-url'"), main.indexOf("ipcMain.handle('extract-mp3'"));
+ok(/EF\.isArticleUrl\(url\)/.test(stt) && /_findEmbeds\(url, \{ hiddenFirst: true, abort: \(\) => _dlAbort \}\)/.test(stt), '받기: 글 주소면 찾기(숨긴 창 먼저 · ⏹ 중단을 따른다)');
+ok(/MD\.normalizeReferer\(fr\.referer\)/.test(stt), '찾은 영상은 그 글을 「영상이 있던 페이지」로(origin 만)');
+ok(/show: !opts\.hiddenFirst/.test(blk) && /w\.show\(\)/.test(blk), '숨긴 창은 못 찾으면 보인다(로그인)');
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패\n`);
 process.exit(fail ? 1 : 0);

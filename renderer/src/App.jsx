@@ -9294,7 +9294,7 @@ export default function App() {
                 <Hint>영상 주소를 넣어도 <b>그 영상의 채널 일반 영상 전체</b>를 받습니다 — 받기 전에 편수를 묻고, 채널별 폴더에, 이미 완료한 영상은 건너뜁니다.</Hint>
                 <input ref={urlRefererRef} data-testid="dl-referer" disabled={urlBusy || urlChannelAll || urlPlaylistAll} spellCheck={false}
                   placeholder="🌐 영상이 있던 페이지 (카페 글 주소 등 · 선택)" style={{ flex: '1 1 140px', minWidth: 120, fontSize: 'var(--fs-sm)' }} />
-                <Hint>카페·블로그 안에서만 재생되는 비메오 영상용입니다. 위 칸에 <b>영상 주소</b>(https://player.vimeo.com/video/번호)를, 여기에 <b>그 영상이 있던 글 주소</b>를 넣으세요. 영상 주소를 모르면 옆의 「🔎 찾기」를 누르세요. 보통 영상은 비워 두면 됩니다.</Hint>
+                <Hint><b>네이버 카페·블로그 글 주소는 위 주소 칸에 그대로 넣고 「받기」를 누르면 됩니다</b> — 글 속 영상(비메오 등)을 찾아 받습니다(비공개 카페면 처음 한 번 뜨는 창에서 로그인). 이 칸은 다른 사이트 안에서만 재생되는 비메오용입니다: 위 칸에 영상 주소, 여기에 그 영상이 있던 글 주소. 보통 영상은 비워 두면 됩니다.</Hint>
                 <button className="dl-tg" data-testid="dl-find-embed" disabled={urlBusy || embedBusy || urlChannelAll || urlPlaylistAll} onClick={findEmbed}>{embedBusy ? '⏳ 찾는 중' : '🔎 찾기'}</button>
                 <Hint>글 주소(이 칸이 비면 위 주소 칸)를 새 창으로 열어 <b>글 속 영상 주소를 찾아</b> 칸에 채웁니다. 비공개 카페면 그 창에서 한 번 로그인하세요 — 로그인은 다음에도 남고, 비밀번호는 앱이 보지 않습니다. 찾으면 창이 저절로 닫힙니다.</Hint>
                 {urlStt && urlMode !== 'subtitles' && <button data-testid="dl-force" disabled={urlBusy} aria-pressed={urlForceStt} className={'dl-tg' + (urlForceStt ? ' on' : '')} onClick={() => setUrlForceStt(!urlForceStt)}>{urlForceStt ? '✓ ' : ''}🎙 자막 있어도 Whisper</button>}

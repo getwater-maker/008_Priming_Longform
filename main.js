@@ -1293,10 +1293,12 @@ ipcMain.handle('copy-subtitles', async (_e, args = {}) => {
  *    페이지 안에서 스크립트를 돌리지 않는다(프레임 주소만 읽는다) · 비밀번호는 앱이 보지 않는다.
  */
 let _embedWin = null;
-ipcMain.handle('dl-find-embed', async (_e, args = {}) => {
+//   opts.hiddenFirst — 창을 숨긴 채 열고 몇 초 안에 못 찾을 때만 보인다(로그인이 이미 돼 있으면 창이 안 보인 채 끝난다 · 받기 자동 찾기 v1.0.86)
+//   opts.abort — 받기 ⏹ 중단이면 창을 닫고 멈춘다
+async function _findEmbeds(pageArg, opts = {}) {
   const EF = require('./core/embed-find');
   let page = '';
-  try { page = EF.pageUrlOf(args.url); } catch (e) { return { ok: false, error: e.message }; }
+  try { page = EF.pageUrlOf(pageArg); } catch (e) { return { ok: false, error: e.message }; }
   if (_embedWin && !_embedWin.isDestroyed()) { _embedWin.focus(); return { ok: false, error: '영상 찾기 창이 이미 열려 있습니다' }; }
   const { session } = require('electron');
   const ses = session.fromPartition('persist:dl-embed');
@@ -1311,7 +1313,7 @@ ipcMain.handle('dl-find-embed', async (_e, args = {}) => {
   const extra = process.env.PM_UI_SMOKE && global.__embedFindExtra instanceof RegExp ? global.__embedFindExtra : null;
   const TITLE = '🔎 영상 찾기 — 로그인이 필요하면 이 창에서 로그인하세요 · 영상을 찾으면 창이 저절로 닫힙니다';
   const w = new BrowserWindow({
-    width: 1100, height: 820, parent: win || undefined, title: TITLE, autoHideMenuBar: true,
+    width: 1100, height: 820, parent: win || undefined, title: TITLE, autoHideMenuBar: true, show: !opts.hiddenFirst,
     webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   _embedWin = w;
@@ -1329,8 +1331,11 @@ ipcMain.handle('dl-find-embed', async (_e, args = {}) => {
       try { if (!w.isDestroyed()) w.destroy(); } catch (_) {}
       resolve(r);
     };
+    const showAt = Date.now() + 5000;
     const scan = () => {
       if (done || w.isDestroyed()) return;
+      if (opts.abort && opts.abort()) { finish({ ok: false, canceled: true, error: '중단했습니다' }); return; }
+      if (opts.hiddenFirst && !w.isVisible() && Date.now() >= showAt) { try { w.show(); } catch (_) {} log('🔎 글 속 영상을 아직 못 찾았습니다 — 뜬 창에서 로그인하세요(로그인은 다음에도 남습니다)'); }
       let urls = [];
       try { urls = w.webContents.mainFrame.framesInSubtree.map((f) => f.url); } catch (_) {}
       const now = EF.pickEmbeds(urls, extra);
@@ -1346,7 +1351,8 @@ ipcMain.handle('dl-find-embed', async (_e, args = {}) => {
     w.on('closed', () => finish(found.length ? { ok: true, urls: found, referer: page } : { ok: false, canceled: true }));
     w.loadURL(page).catch(() => {});   // 로그인 화면으로 넘어가는 등 실패처럼 보여도 창은 그대로 둔다
   });
-});
+}
+ipcMain.handle('dl-find-embed', (_e, args = {}) => _findEmbeds(args.url));
 
 ipcMain.handle('ytdlp-update', async (_e, args = {}) => {
   if (_dlActive > 0) return { ok: false, error: '다운로드가 끝난 뒤 업데이트하세요' };
@@ -1466,10 +1472,28 @@ ipcMain.handle('stt-from-url', async (_e, args = {}) => {
       for (const j of retryJobs) jobs.push({ ...j, outDir: j.outDir || outDir });
       log(`🔁 실패한 영상 ${jobs.length}편만 다시 받습니다`);
     } else {
-      for (const url of urls) jobs.push({ url, id: '', title: '', outDir, referer });
+      const EF = require('./core/embed-find');
+      for (const url of urls) {
+        // 🔎 네이버 카페·블로그 글 주소면 글 속 영상 주소를 찾아 바꿔 넣는다(v1.0.86 · 로이 2026-12-16 「사용자는 카페 주소를 넣는다」)
+        //   찾기는 「🔎 찾기」 단추와 같은 _findEmbeds 한 곳 · 「영상이 있던 페이지」는 그 글(origin 만 — normalizeReferer)
+        if (!EF.isArticleUrl(url)) { jobs.push({ url, id: '', title: '', outDir, referer }); continue; }
+        if (_dlAbort) break;
+        log(`🔎 카페·블로그 글 속 영상을 찾습니다: ${url} — 로그인이 필요하면 뜨는 창에서 로그인하세요`);
+        const fr = await _findEmbeds(url, { hiddenFirst: true, abort: () => _dlAbort });
+        if (!fr.ok) {
+          const msg = fr.canceled ? '글 속 영상 찾기를 그만뒀습니다(창을 닫았거나 중단)' : (fr.error || '글 속 영상을 찾지 못했습니다');
+          log(`  ✗ ${msg}`);
+          results.push({ url, ok: false, error: msg });
+          continue;
+        }
+        let ref = referer;
+        try { ref = MD.normalizeReferer(fr.referer) || referer; } catch (_) {}
+        log(`  ✓ 영상 ${fr.urls.length}개: ${fr.urls.join(' · ')}`);
+        for (const v of fr.urls) jobs.push({ url: v, id: '', title: '', outDir, referer: ref });
+      }
     }
     if (!jobs.length) {
-      if (!results.length) results.push({ url: urls[0], ok: false, error: '채널에 받을 일반 영상이 없습니다' });
+      if (!results.length) results.push({ url: urls[0], ok: false, error: channelMode ? '채널에 받을 일반 영상이 없습니다' : '받을 영상이 없습니다' });
       prog.phase = 'done'; prog.okN = 0; prog.endedAt = Date.now();
       noteFail(0, '', results[0].error); sendProg(true);
       return { ok: true, results, outDir };

@@ -160,7 +160,7 @@ console.log('\n[4-d] 🌐 「영상이 있던 페이지」(referer · v1.0.70) �
   // 실측 stderr(2026-12-06) 그대로
   const EMBED = 'ERROR: [vimeo] 1252799228: Cannot download embed-only video without embedding URL. Please call yt-dlp with the URL of the page that embeds this video.';
   ok(/영상이 있던 페이지/.test(MD._explain(EMBED)), 'embed-only 오류 → 「영상이 있던 페이지」 칸을 쓰라고 안내');
-  ok(/카페·블로그 글 주소로는/.test(MD._explain('ERROR: Unsupported URL: https://cafe.naver.com/f-e/cafes/1/articles/2', 'https://cafe.naver.com/f-e/cafes/1/articles/2')),
+  ok(/카페·블로그 글 주소는 아래 「받기」/.test(MD._explain('ERROR: Unsupported URL: https://cafe.naver.com/f-e/cafes/1/articles/2', 'https://cafe.naver.com/f-e/cafes/1/articles/2')),
     '카페 글 주소를 그대로 넣으면 영상 주소를 따로 넣으라고 안내');
   ok(/지원하지 않는 주소/.test(MD._explain('ERROR: Unsupported URL: https://example.com/x', 'https://example.com/x')), '판정력: 다른 사이트는 예전 문구 그대로');
 }
