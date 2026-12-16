@@ -243,6 +243,16 @@ async function _spawnYt(tool, args, opts = {}) {
     return await _spawnYtRaw(tool, [...YT_ENC_ARGS, ...extra, ...(ck && ck.file ? ['--cookies', ck.file] : []), ...args], opts);
   } finally { if (ck && ck.release) { try { ck.release(); } catch (_) {} } }
 }
+// 🪓 끄기는 프로세스 **묶음째**(v1.0.87) — yt-dlp.exe 는 PyInstaller 꾸러미라 실제 일은 자식 프로세스가 한다.
+//   `child.kill()` 은 겉 프로세스만 죽여 속 프로세스가 끝까지 받고 합쳤다(⏹ 중단도 실제로는 안 멈췄다 · 2026-12-16 실측).
+function _killTree(child) {
+  if (process.platform === 'win32' && child && child.pid) {
+    try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {}); return; } catch (_) {}
+  }
+  try { child.kill(); } catch (_) {}
+}
+// ⏱ 시간 제한 = **출력 없이** timeoutMs 가 지나면(v1.0.87) — 받는 동안 진행 줄이 나오면 다시 센다.
+//   옛 「시작부터 30분」은 6시간짜리 강의(4.7GB · 58분)를 다 받아 놓고도 「시간 초과」로 실패 처리했다(2026-12-16).
 function _spawnYtRaw(tool, args, { onLine, abortSignal, timeoutMs = 30 * 60 * 1000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(tool.cmd, [...tool.args, ...args], {
@@ -255,11 +265,13 @@ function _spawnYtRaw(tool, args, { onLine, abortSignal, timeoutMs = 30 * 60 * 10
     let out = '';
     let err = '';
     let killed = false;
-    const kill = (why) => { killed = why; try { child.kill(); } catch {} };
-    const timer = setTimeout(() => kill('timeout'), timeoutMs);
+    const kill = (why) => { if (killed) return; killed = why; _killTree(child); };
+    let timer = setTimeout(() => kill('timeout'), timeoutMs);
+    const bump = () => { if (killed) return; clearTimeout(timer); timer = setTimeout(() => kill('timeout'), timeoutMs); };
     const poll = abortSignal ? setInterval(() => { if (abortSignal()) kill('abort'); }, 500) : null;
 
     const feed = (buf, isErr) => {
+      bump();
       const s = buf.toString('utf8');
       if (isErr) err += s; else out += s;
       if (!onLine) return;
@@ -276,7 +288,7 @@ function _spawnYtRaw(tool, args, { onLine, abortSignal, timeoutMs = 30 * 60 * 10
       clearTimeout(timer);
       if (poll) clearInterval(poll);
       if (killed === 'abort') return reject(new Error('중단됨'));
-      if (killed === 'timeout') return reject(new Error(`시간 초과 (${Math.round(timeoutMs / 60000)}분)`));
+      if (killed === 'timeout') return reject(new Error(`시간 초과 (${Math.max(1, Math.round(timeoutMs / 60000))}분 동안 진행이 없었습니다)`));
       resolve({ code, stdout: out, stderr: err });
     });
   });
@@ -782,5 +794,5 @@ module.exports = {
   probe, probeSmart, download, fetchSubtitleText, listChannelVideos, channelUrlOfVideo,
   normalizeChannelUrl, channelEntryUrl, safeFolderName,
   altUrl, needsVimeoPlayer, VIMEO_ID_RE, normalizeReferer, refererArgs,
-  setCookieProvider, _explain, isBlocked, PACE_ARGS, jsRuntimeArgs, buildDownloadArgs, vttToSrt, exportSubtitles, normalizePlaylistUrl, selectSubtitleLanguage,
+  setCookieProvider, _spawnYtRaw, _explain, isBlocked, PACE_ARGS, jsRuntimeArgs, buildDownloadArgs, vttToSrt, exportSubtitles, normalizePlaylistUrl, selectSubtitleLanguage,
 };
