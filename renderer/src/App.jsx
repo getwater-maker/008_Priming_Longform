@@ -6881,6 +6881,14 @@ export default function App() {
   async function libInsert(it) {
     const p = libPanel; if (!p) return;
     try { if (libAudioRef.current) { libAudioRef.current.pause(); libAudioRef.current = null; } } catch (_) {}
+    if (p.lib === 'sfx') {
+      // 🔊 효과음(6단계) = 고른 첫 클립 시작에서 1회 · 끝은 main 이 소리 길이로 · MP4 는 짧은 페이드 + 배경음악 덕킹(core/sfx-place)
+      const L = (linesMap.get(p.sn) || {}).list || []; const c = clipPos(L, Math.max(1, Math.min(L.length || 1, p.a)));
+      if (!c) { setStatus('⚠ 클립 번호를 찾지 못했습니다'); return; }
+      const r = await overlayOp({ shortsNum: p.sn, op: 'add', file: it.path, sfx: true, from: c.ord, to: c.ord, sc: c.first ? 0 : c.lf });
+      if (r && r.ok && r.id) { setStatus('🔊 ' + it.name + ' — 클립 ' + p.a + ' 시작에서 1회 울립니다 (MP4 는 그동안 배경음악을 낮춥니다 · Ctrl+Z 되돌리기)'); setLibPanel(null); }
+      return;
+    }
     const r = await overlayOp({ shortsNum: p.sn, op: 'add', file: it.path });
     if (r && r.ok && r.id) { await insRange(p.sn, r.id, p.a, p.b); setStatus((p.lib === 'sfx' ? '🔊 ' : '🗂 ') + it.name + ' 을(를) 고른 클립 구간에 넣었습니다 (Ctrl+Z 되돌리기)'); setLibPanel(null); }
   }
@@ -7763,15 +7771,15 @@ export default function App() {
           </div>}
           {libPanel && <div className="vr-menu-bg" onMouseDown={() => { try { if (libAudioRef.current) libAudioRef.current.pause(); } catch (_) {} setLibPanel(null); }} />}
           {libPanel && <div className="vr-menu zr-panel lib-panel" data-testid="lib-panel" onMouseDown={(e) => e.stopPropagation()}>
-            <b>{libPanel.lib === 'sfx' ? '🔊 효과음' : '🗂 내 이미지 · 비디오'} · 문장 {libPanel.a}~{libPanel.b} 에 넣기</b>
+            <b>{libPanel.lib === 'sfx' ? `🔊 효과음 · 클립 ${libPanel.a} 시작에 넣기` : `🗂 내 이미지 · 비디오 · 문장 ${libPanel.a}~${libPanel.b} 에 넣기`}</b>
             <input data-testid="lib-q" autoFocus placeholder={libPanel.lib === 'sfx' ? '키워드로 찾기(파일·폴더 이름 — 예: 박수 웃음)' : '키워드로 찾기(파일·폴더 이름)'} value={libPanel.q} onChange={(e) => libQuery(e.target.value)} />
             {libPanel.res && !libPanel.res.ok && <span className="meta" data-testid="lib-err">⚠ {libPanel.res.error}</span>}
-            {libPanel.res && libPanel.res.ok && <span className="meta" data-testid="lib-count">{libPanel.res.root} · {libPanel.res.total}개{libPanel.res.total !== libPanel.res.all ? ` (전체 ${libPanel.res.all}개 중)` : ''}{libPanel.res.truncated ? ' · 폴더가 커서 앞 5,000개만 훑었습니다' : ''}{libPanel.res.shown < libPanel.res.total ? ` · 앞 ${libPanel.res.shown}개만 보임 — 키워드를 더 적어 좁히세요` : ''}</span>}
+            {libPanel.res && libPanel.res.ok && <span className="meta" data-testid="lib-count">{libPanel.res.root || '🎵 만든 효과음'}{libPanel.res.root && libPanel.res.made ? ` + 🎵 만든 효과음 ${libPanel.res.made}개` : ''} · {libPanel.res.total}개{libPanel.res.total !== libPanel.res.all ? ` (전체 ${libPanel.res.all}개 중)` : ''}{libPanel.res.truncated ? ' · 폴더가 커서 앞 5,000개만 훑었습니다' : ''}{libPanel.res.shown < libPanel.res.total ? ` · 앞 ${libPanel.res.shown}개만 보임 — 키워드를 더 적어 좁히세요` : ''}</span>}
             <div className={'lib-grid' + (libPanel.lib === 'sfx' ? ' sfx' : '')} data-testid="lib-grid">
               {((libPanel.res && libPanel.res.items) || []).map((it) => (
                 <div key={it.path} className="lib-item" data-testid="lib-item" title={it.rel}>
                   {it.kind === 'image' ? <img src={media(it.path)} loading="lazy" alt="" /> : it.kind === 'video' ? <span className="lib-ic">🎞</span> : <span className="lib-ic">🔊</span>}
-                  <span className="lib-nm">{it.name}</span>
+                  <span className="lib-nm">{it.made ? <span className="lib-made" data-testid="lib-made" title="🎵 음악 탭에서 만든 효과음">🎵</span> : null}{it.name}</span>
                   <span className="lib-bt">
                     {it.kind === 'audio' && <button className="ghost" data-testid="lib-play" onClick={() => libPlay(it)}>{libPanel.playing === it.path ? '■' : '▶'}</button>}
                     <button data-testid="lib-add" onClick={() => libInsert(it)}>넣기</button>

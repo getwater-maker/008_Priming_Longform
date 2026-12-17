@@ -6614,14 +6614,32 @@ ipcMain.handle('lib-search', (_e, args = {}) => {
   const ML = require('./core/media-lib');
   const lib = args.lib === 'sfx' ? 'sfx' : 'media';
   const root = String(loadAppFolders()[lib] || '').trim();
-  if (!root) return { ok: false, unset: true, error: lib === 'sfx' ? '효과음 폴더가 정해져 있지 않습니다 — ⚙ 설정 → 📁 폴더 → 「효과음」' : '내 미디어 폴더가 정해져 있지 않습니다 — ⚙ 설정 → 📁 폴더 → 「내 미디어」' };
-  const key = lib + '|' + root; const now = Date.now(); let hit = _libCache.get(key);
-  if (!hit || args.refresh || now - hit.t > 15000) { hit = { t: now, res: ML.scan(root, lib) }; _libCache.set(key, hit); }
-  if (hit.res.error) return { ok: false, error: hit.res.error, root };
-  const all = ML.filter(hit.res.items, args.query);
+  // 🔊 6단계 — 효과음 패널에는 🎵 음악 탭에서 만든 효과음(음악 저장소 sfx · core/sfx-service)도 함께 보인다(폴더가 없어도) · 이름·지시문으로 찾는다
+  const made = lib === 'sfx' ? _madeSfxItems() : [];
+  if (!root && !made.length) return { ok: false, unset: true, error: lib === 'sfx' ? '효과음 폴더가 정해져 있지 않습니다 — ⚙ 설정 → 📁 폴더 → 「효과음」 (또는 🎵 음악 탭 [효과음]에서 만드세요)' : '내 미디어 폴더가 정해져 있지 않습니다 — ⚙ 설정 → 📁 폴더 → 「내 미디어」' };
+  const key = lib + '|' + root; const now = Date.now(); let hit = root ? _libCache.get(key) : { res: { items: [] } };
+  if (root && (!hit || args.refresh || now - hit.t > 15000)) { hit = { t: now, res: ML.scan(root, lib) }; _libCache.set(key, hit); }
+  if (hit.res.error && !made.length) return { ok: false, error: hit.res.error, root };
+  const all = ML.filter([...made, ...(hit.res.error ? [] : hit.res.items)], args.query);
   const items = ML.page(all, Number(args.offset) || 0, Math.min(500, Number(args.limit) || 120));
-  return { ok: true, root, total: all.length, all: hit.res.items.length, shown: items.length, items, truncated: !!hit.res.truncated };
+  return { ok: true, root, total: all.length, all: hit.res.items.length + made.length, made: made.length, shown: items.length, items, truncated: !!hit.res.truncated };
 });
+/** 🎵 음악 탭에서 만든 효과음 → 효과음 패널 항목(rel = 「🎵 만든 효과음/<이름> · <지시문>」 — 키워드 찾기가 이름·지시문 둘 다 본다) */
+function _madeSfxItems() {
+  try {
+    const out = [];
+    for (const s of sfxSvc().list().items) {
+      if (s.status !== 'done') continue;
+      (s.files || []).forEach((f, k) => {
+        if (!f || !f.file || !fs.existsSync(f.file)) return;
+        const nm = (s.title || '효과음') + ((s.files || []).length > 1 ? ` ${k + 1}` : '');
+        let size = 0; try { size = fs.statSync(f.file).size; } catch (_) {}
+        out.push({ path: f.file, name: nm + '.wav', rel: `🎵 만든 효과음/${nm} · ${s.prompt}`, kind: 'audio', size, made: true, sec: f.seconds || s.seconds });
+      });
+    }
+    return out;
+  } catch (_) { return []; }
+}
 ipcMain.handle('get-app-folders', () => ({ ...loadAppFolders(), def: defaultDownloadDir(), thumbsDef: thumbRoot(true) }));
 ipcMain.handle('save-app-folders', (_e, patch = {}) => {
   const cur = loadAppFolders();
@@ -8792,6 +8810,9 @@ async function runMakeAllBody(opts = {}) {
     }
     _mk && _mk.end('video');
   }
+
+  // ── 🔊 효과음 자동 배치(6단계) — 대본 `> 🔊 효과음:` 줄이 있을 때만 만들고 넣는다(없으면 아무것도 안 바꾼다 · 음성·그림 단계가 끝나 그래픽카드가 빈 뒤) ──
+  if (!S.abort) { try { await _sfxAutoPlace(projects, runCtx); } catch (e) { log('⚠ 🔊 효과음 자동 배치 실패: ' + e.message); } }
 
   // ── 4단계: .vrew 일괄 생성. (중단 시엔 .vrew 생성·이후 작업 모두 생략 — 사용자가 멈췄으면 뒤 작업 안 함) ──
   if (!S.abort) {
@@ -11579,6 +11600,30 @@ ipcMain.handle('text-png-save', (_e, args = {}) => {
   try { fs.writeFileSync(fp, buf); } catch (e) { return { ok: false, error: e.message }; }
   return { ok: true, path: fp };
 });
+/**
+ * 🎵 오디오(영상) 삽입 1회 재생 범위 — 시작 문장부터 소리 길이만큼 흐른 문장까지(음성 없는 문장은 글자수로 어림) → { ok, startId, endId, a, k, dur, t, est } | { ok:false, error }
+ *   overlay-op 「once」·효과음 넣기(sfx)·대본 효과음 자동 배치(_sfxAutoPlace)가 같이 쓴다.
+ */
+async function _ovOnceRange(pr, ov) {
+  const OL = require('./core/overlay-layers');
+  let dur = 0;
+  try { dur = Number(await require('./core/media-utils').getMediaDuration(ov.file)) || 0; } catch (_) {}
+  if (!(dur > 0.2)) return { ok: false, error: '파일 길이를 읽지 못했습니다' };
+  const VS = require('./core/visual-span');
+  const c = VS.orderOf(pr); const r = OL.rangeOf(pr, ov, c);
+  if (!r) return { ok: false, error: '범위를 잃은 삽입입니다' };
+  const byId = new Map(pr.sentences.map((x) => [x.id, x]));
+  let t = 0, k = r.a, est = 0;
+  for (; k < c.order.length; k++) {
+    const se = byId.get(c.order[k]);
+    let d = se && se.ttsDurationSec > 0 ? se.ttsDurationSec : 0;
+    if (!d) { d = Math.max(1, String((se && se.text) || '').replace(/\s/g, '').length * 0.18); est++; }
+    t += d;
+    if (t >= dur - 0.05) break;
+  }
+  k = Math.min(k, c.order.length - 1);
+  return { ok: true, startId: c.order[r.a], endId: c.order[k], a: r.a, k, dur, t, est };
+}
 ipcMain.handle('overlay-op', async (_e, args = {}) => {
   if (!S.parsed || S.parsed.kind === 'book') throw new Error('대본을 먼저 여세요.');
   const OL = require('./core/overlay-layers'); const VL = require('./core/visual-look');
@@ -11622,8 +11667,12 @@ ipcMain.handle('overlay-op', async (_e, args = {}) => {
       fs.copyFileSync(file, dst);
     } catch (e) { dst = file; log('⚠ 삽입 파일을 작업 폴더로 복사하지 못해 원본을 가리킵니다: ' + e.message); }
     undoPush('삽입');
-    { const ov = { id, file: dst, name: path.basename(file), kind, box: null, ...(kind === 'audio' ? { volume: OL.normVol(args.volume) } : kind === 'video' ? { volume: OL.volOfVideo(args.volume) } : {}) }; OL.applyIds(ov, ids); await ensureDim(ov, true); list.push(ov); }
-    log(`➕ ${prLabel(pr)} ${KIND[kind][0]} 삽입 — ${path.basename(file)} · ${rangeTxt(ids)}`);
+    // 🔊 효과음(args.sfx · 효과음 패널) = 고른 첫 클립에서 1회 · 기본 음량 SFX_VOL · 끝 클립은 소리 길이만큼(_ovOnceRange) — MP4 는 짧은 페이드 + 배경음악 덕킹(core/sfx-place)
+    const _sx = kind === 'audio' && !!args.sfx;
+    let _ov;
+    { const ov = { id, file: dst, name: path.basename(file), kind, box: null, ...(kind === 'audio' ? { volume: _sx && args.volume == null ? require('./core/sfx-place').SFX_VOL : OL.normVol(args.volume) } : kind === 'video' ? { volume: OL.volOfVideo(args.volume) } : {}), ...(_sx ? { sfx: true } : {}) }; OL.applyIds(ov, ids); await ensureDim(ov, true); list.push(ov); _ov = ov; }
+    if (_sx) { const r1 = await _ovOnceRange(pr, _ov); if (r1.ok) { _ov.endId = r1.endId; delete _ov.ec; _ov.once = true; } }
+    log(`➕ ${prLabel(pr)} ${_sx ? '🔊 효과음' : KIND[kind][0]} 삽입 — ${path.basename(file)} · ${rangeTxt(_ov)}${_sx ? ' · 1회' : ''}`);
     storeActive(); pushDtoUpdate();
     return { ok: true, id, dto: P.toDTO(S.parsed) };
   } else {
@@ -11636,23 +11685,10 @@ ipcMain.handle('overlay-op', async (_e, args = {}) => {
     } else if (op === 'once') {
       // 🎵 오디오 1회 재생까지(v0.5.59) — 시작 클립은 그대로, 끝 = 소리 길이만큼 흐른 클립 · 반복하지 않는다(끝나면 멈춘다)
       if (ov.kind === 'image') return { ok: false, error: '그림에는 소리가 없습니다' };
-      let dur = 0;
-      try { dur = Number(await require('./core/media-utils').getMediaDuration(ov.file)) || 0; } catch (_) {}
-      if (!(dur > 0.2)) return { ok: false, error: '파일 길이를 읽지 못했습니다' };
-      const VS = require('./core/visual-span');
-      const c = VS.orderOf(pr); const r = OL.rangeOf(pr, ov, c);
-      if (!r) return { ok: false, error: '범위를 잃은 삽입입니다' };
-      const byId = new Map(pr.sentences.map((x) => [x.id, x]));
-      let t = 0, k = r.a, est = 0;
-      for (; k < c.order.length; k++) {
-        const se = byId.get(c.order[k]);
-        let d = se && se.ttsDurationSec > 0 ? se.ttsDurationSec : 0;
-        if (!d) { d = Math.max(1, String((se && se.text) || '').replace(/\s/g, '').length * 0.18); est++; }
-        t += d;
-        if (t >= dur - 0.05) break;
-      }
-      k = Math.min(k, c.order.length - 1);
-      undoPush('삽입 1회 재생'); ov.startId = c.order[r.a]; ov.endId = c.order[k]; delete ov.ec; ov.once = true;   // 시작 클립(sc)은 그대로 · 끝은 문장 끝
+      const or = await _ovOnceRange(pr, ov);
+      if (!or.ok) return or;
+      const { dur, t, est, a: ra, k } = or; const r = { a: ra };
+      undoPush('삽입 1회 재생'); ov.startId = or.startId; ov.endId = or.endId; delete ov.ec; ov.once = true;   // 시작 클립(sc)은 그대로 · 끝은 문장 끝
       const mm = Math.floor(dur / 60), ss = Math.round(dur % 60);
       log(`🎵 ${prLabel(pr)} ${ov.name || path.basename(ov.file)} — 1회 재생(${mm}분 ${ss}초) → 클립 ${r.a + 1}~${k + 1}${t < dur - 0.05 ? ' · ⚠ 편 끝까지 가도 소리가 남습니다' : ''}${est ? ` · 음성 없는 문장 ${est}개는 글자수로 어림` : ''}`);
       storeActive(); pushDtoUpdate();
@@ -13610,7 +13646,7 @@ ipcMain.handle('music-draft-restore', () => {
 });
 // ── 🔊 효과음(v1.0.88 · 음악 탭 [효과음]) — 이 PC 의 공용 효과음 엔진 Stable Audio Open(포트 23766 · 롱폼·쇼츠 공용)
 //   규칙·저장 = core/sfx-service 한 곳(음악 저장소/sfx · 결과 WAV 는 복사) · 화면 [만들기]와 MCP music_sfx 가 같은 sfxSvc().create
-//   ⛔ 엔진 서버 코드는 이 저장소에서 고치지 않는다 · 🔴 화면에 「Powered by Stability AI」(라이선스 의무) · 영상 배치·덕킹은 다음 단계
+//   ⛔ 엔진 서버 코드는 이 저장소에서 고치지 않는다 · 🔴 화면에 「Powered by Stability AI」(라이선스 의무) · 영상 배치·덕킹 = _sfxAutoPlace + core/sfx-place(v1.0.89)
 let _sfx = null;
 let _sfxTimer = null;
 function sfxSvc() {
@@ -13637,6 +13673,72 @@ function sfxKick() {
     if (r.active) _sfxTimer = setTimeout(tick, 3000);
   };
   _sfxTimer = setTimeout(tick, 1500);
+}
+/**
+ * 🔊 효과음 자동 배치(음악 탭 6단계 · v1.0.89) — 대본 `> 🔊 효과음: <영어 지시문> | 2초 | 음량 60` 줄 → 그 줄 다음 첫 낭독 문장에서 1회(➕ 오디오 삽입 sfx)
+ *   규칙(줄 읽기·열쇠·문장 찾기) = core/sfx-place 한 곳 · 만들기 = sfxSvc().create — source 'script' · 화면·MCP 와 같은 길 · 넣기 = ➕ 삽입과 같은 모양(_ovOnceRange)
+ *   🔒 .md 가 정본 — 같은 줄(열쇠)이면 다시 만들지도 다시 넣지도 않는다 · 줄이 사라진 자동 삽입은 뺀다(파일은 남긴다) · 사람이 넣은 효과음(sfxKey 없음)은 건드리지 않는다
+ *   만들기(runMakeAllBody)가 음성·그림·영상 단계 뒤, .vrew 앞에서 부른다
+ */
+async function _sfxAutoPlace(projects, runCtx) {
+  const SP = require('./core/sfx-place'); const OL = require('./core/overlay-layers');
+  let raw = ''; try { raw = fs.readFileSync(runCtx.scriptPath, 'utf8'); } catch (_) { return null; }
+  const hasLine = SP.parse(raw);
+  const res = { placed: 0, reused: 0, moved: 0, removed: 0, failed: 0 };
+  const keys = new Set(hasLine.filter((d) => !d.error).map((d) => d.key));
+  // 줄이 사라진 자동 효과음은 뺀다(사람이 넣은 것은 그대로)
+  for (const pr of projects) {
+    const before = (pr.overlays || []).length;
+    if (before) pr.overlays = pr.overlays.filter((o) => !(o.sfx && o.sfxKey && !keys.has(o.sfxKey)));
+    res.removed += before - (pr.overlays || []).length;
+  }
+  if (!hasLine.length) { if (res.removed) { log(`🔊 대본에 효과음 줄이 없어 자동 효과음 ${res.removed}개를 뺐습니다`); pushDtoUpdate(); scheduleAutoSave(); } return res; }
+  if (!feat('music')) { log(`⚠ 🔊 대본에 효과음 줄 ${hasLine.length}개가 있지만 이 판에는 효과음 만들기가 없어 건너뜁니다`); return res; }   // 판매판 = 음악·효과음 모듈이 빠진다(core/edition music)
+  log(`🔊 효과음 — 대본 줄 ${hasLine.length}개 (만들기: 이 PC 의 효과음 엔진 · Powered by Stability AI)`);
+  for (const d of hasLine) {
+    if (S.abort) { log('⏹ 중단됨'); break; }
+    if (d.error) { log(`⚠ 🔊 ${d.line}째 줄 — ${d.error}: ${d.raw.slice(0, 60)}`); res.failed++; continue; }
+    if (d.warn) log(`⚠ 🔊 ${d.line}째 줄 — ${d.warn}`);
+    let pr = null, sid = null;
+    for (const p of projects) { const x = SP.sentenceOf(p, d); if (x) { pr = p; sid = x; break; } }
+    if (!pr) { log(`⚠ 🔊 ${d.line}째 줄 — 다음 낭독 문장(「${String(d.first && d.first.text || '').slice(0, 20)}」)을 찾지 못해 건너뜁니다`); res.failed++; continue; }
+    const list = pr.overlays || (pr.overlays = []);
+    const have = list.find((o) => o.sfx && o.sfxKey === d.key);
+    if (have) {
+      if (have.startId !== sid) {   // 줄을 옮겼다 → 시작 문장만 따라간다
+        have.startId = sid; delete have.sc;
+        const r1 = await _ovOnceRange(pr, have); have.endId = r1.ok ? r1.endId : sid; delete have.ec; have.once = true; res.moved++;
+      }
+      continue;
+    }
+    let file = '';
+    const done = sfxSvc().findDone(d.prompt, d.sec);
+    if (done) { file = done.files[0].file; res.reused++; }
+    else {   // (무음 시험 dry 도 만든다 — 시험은 PM_UI_SMOKE 라 가짜 엔진(PM_SFX_PORT)이나 닫힌 포트만 본다)
+      try {
+        log(`🔊 효과음 만드는 중 — ${d.prompt.slice(0, 60)} (${d.sec}초)`);
+        const v = await sfxSvc().create({ source: 'script', requestKey: 'auto.' + d.key, prompt: d.prompt, seconds: d.sec, variants: 1, gpuOk: true });
+        sfxKick(); _musicNotify();
+        const fin = (v.status === 'done' && v.files && v.files.length) ? v : await sfxSvc().waitDone(v.id, { abort: () => S.abort });
+        file = fin.files && fin.files[0] && fin.files[0].file;
+        _musicNotify();
+      } catch (e) { log(`⚠ 🔊 ${d.line}째 줄 효과음 실패 — ${e.message}`); res.failed++; continue; }
+    }
+    if (!file || !fs.existsSync(file)) { res.failed++; continue; }
+    const id = 'ov' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    let dst = file;
+    try {
+      const dir = path.join(shortsDirs(runCtx.outRoot, pr.shortsNum).media, 'overlays'); fs.mkdirSync(dir, { recursive: true });
+      dst = path.join(dir, id + path.extname(file).toLowerCase()); fs.copyFileSync(file, dst);
+    } catch (e) { dst = file; log('⚠ 효과음을 작업 폴더로 복사하지 못해 원본을 가리킵니다: ' + e.message); }
+    const ov = { id, file: dst, name: '🔊 ' + d.prompt.slice(0, 40) + '.wav', kind: 'audio', box: null, volume: d.vol, sfx: true, sfxKey: d.key, startId: sid, endId: sid, once: true };
+    const r1 = await _ovOnceRange(pr, ov); if (r1.ok) ov.endId = r1.endId;
+    list.push(ov); res.placed++;
+    log(`🔊 ${prLabel(pr)} 효과음 넣음 — 「${String(d.first.text).slice(0, 20)}…」 시작에 · ${d.prompt.slice(0, 40)} · 음량 ${d.vol}%`);
+  }
+  if (res.placed || res.moved || res.removed) { pushDtoUpdate(); scheduleAutoSave(); }
+  log(`🔊 효과음 자동 배치 — 새로 ${res.placed}개${res.reused ? `(그중 만들어 둔 것 다시 씀 ${res.reused})` : ''}${res.moved ? ` · 자리 옮김 ${res.moved}` : ''}${res.removed ? ` · 줄이 사라져 뺌 ${res.removed}` : ''}${res.failed ? ` · ⚠ 실패 ${res.failed}` : ''}`);
+  return res;
 }
 ipcMain.handle('sfx-status', () => sfxSvc().status());
 ipcMain.handle('sfx-engine-start', () => sfxSvc().engineStart());

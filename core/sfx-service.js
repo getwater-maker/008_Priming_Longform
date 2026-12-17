@@ -29,13 +29,14 @@ const SEC_MIN = 0.5, SEC_MAX = 47, VAR_MAX = 4;
 const KEY_RE = /^[A-Za-z0-9._:-]{6,80}$/;
 const SAME_CONTENT_MS = 120000;
 const LOG_MAX = 200;
-const SOURCE_LABEL = { claude: 'Claude', codex: 'Codex', manual: '직접 입력', other: '다른 AI' };
+const SOURCE_LABEL = { claude: 'Claude', codex: 'Codex', manual: '직접 입력', script: '대본', other: '다른 AI' };
 const PHASE_LABEL = { pending: '보내기 전', starting: '엔진 켜는 중', queued: '대기', running: '만드는 중', download: '받는 중', done: '완료', failed: '실패' };
 const START_WAIT_MS = 3 * 60 * 1000;   // 켜기를 부탁한 뒤 이만큼 안 켜지면 실패로 알린다
 
 function normSource(src) {
   const t = String(src || '').trim().toLowerCase();
   if (!t || t === 'manual') return 'manual';
+  if (t === 'script') return 'script';   // 🔊 6단계 — 대본 `> 🔊 효과음:` 줄을 만들기가 자동으로 만든 것(core/sfx-directives)
   if (/codex|openai|chatgpt/.test(t)) return 'codex';
   if (/claude|anthropic/.test(t)) return 'claude';
   return 'other';
@@ -143,7 +144,7 @@ class SfxService {
   /** 효과음 하나 요청(화면·MCP 공용) — 곧바로 돌아온다. 같은 requestKey 가 실패한 항목이면 다시 시도한다. */
   async create(a = {}) {
     const source = normSource(a.source);
-    const sourceName = source === 'manual' ? '' : clip(a.source, 40);
+    const sourceName = (source === 'manual' || source === 'script') ? '' : clip(a.source, 40);
     let key = '';
     if (a.requestKey != null && a.requestKey !== '') {
       key = String(a.requestKey).trim();
@@ -157,13 +158,13 @@ class SfxService {
       return { ...this.view(dup), duplicate: true };
     }
     if (key && this.keyed.has(key)) return { ...this.view(this.keyed.get(key)), duplicate: true };
-    const why = this.gpuBusy();
+    const why = a.gpuOk ? null : this.gpuBusy();   // gpuOk = 만들기 안에서 부른다(앞 단계가 끝난 뒤 · 그 제작이 쥔 레인을 자기가 기다리지 않게)
     if (why) throw new Error(`지금 이 PC 의 그래픽카드로 ${why} 중입니다 — 끝난 뒤 효과음을 만드세요.`);
     const id = 'sfx' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
     const item = {
       id, title: req.name || req.prompt.slice(0, 40), prompt: req.prompt, seconds: req.seconds, variants: req.variants, seed: req.seed,
       model: MODEL, license: LICENSE, phase: 'pending', status: 'pending', jobId: '', attempt: 1, files: [], error: '',
-      createdAt: new Date().toISOString(), doneAt: '', source, ...(sourceName ? { sourceName } : {}), ...(key ? { reqKey: key } : {}),
+      createdAt: new Date().toISOString(), doneAt: '', source, ...(sourceName ? { sourceName } : {}), ...(key ? { reqKey: key } : {}), ...(a.gpuOk ? { gpuOk: true } : {}),
     };
     if (key) this.keyed.set(key, item);
     this.items.unshift(item);
@@ -185,7 +186,7 @@ class SfxService {
   async retry(id, source) {
     const s = this.get(id);
     if (!(s.phase === 'done' && s.status === 'failed')) return this.view(s);
-    const why = this.gpuBusy();
+    const why = s.gpuOk ? null : this.gpuBusy();
     if (why) throw new Error(`지금 이 PC 의 그래픽카드로 ${why} 중입니다 — 끝난 뒤 다시 시도하세요.`);
     s.attempt = (s.attempt || 1) + 1; s.phase = 'pending'; s.status = 'pending'; s.jobId = ''; s.error = ''; s.doneAt = ''; s.files = [];
     const src = normSource(source);
@@ -209,7 +210,7 @@ class SfxService {
       return false;
     }
     lv.offline = false; this.starting = 0;
-    const why = this.gpuBusy();
+    const why = s.gpuOk ? null : this.gpuBusy();
     if (why) { lv.wait = `그래픽카드로 ${why} 중 — 끝나면 보냅니다`; return false; }
     lv.wait = '';
     const body = { prompt: s.prompt, seconds: s.seconds, variants: s.variants, client: 'priming-longform', request_key: `priming-longform:${s.id}:${s.attempt || 1}` };
@@ -295,6 +296,28 @@ class SfxService {
       if (e.status === 404) this._fail(s, '효과음 엔진에서 결과 파일이 사라졌습니다 — [다시 시도]를 누르세요.');
       return false;
     }
+  }
+  /**
+   * 🔊 6단계 — 끝날 때까지 기다린다(만들기 안의 자동 배치 · core/sfx-directives) → 끝난 항목 보기 | 실패·중단이면 던진다.
+   *   abort() 가 참이면 「중단」 · timeoutMs 가 지나면 「시간 초과」(엔진 켜기 3분 + 만들기 몇십 초 — 기본 8분).
+   */
+  async waitDone(id, { abort = () => false, timeoutMs = 8 * 60 * 1000, pollMs = 2000, sleep } = {}) {
+    const nap = sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    const t0 = Date.now();
+    for (;;) {
+      const s = this.get(id);
+      if (s.phase === 'done') { if (s.status === 'failed') throw new Error(s.error || '효과음을 만들지 못했습니다'); return this.view(s); }
+      if (abort()) throw new Error('중단됨');
+      if (Date.now() - t0 > timeoutMs) throw new Error('효과음이 제때 끝나지 않았습니다(시간 초과)');
+      await nap(pollMs);
+      try { await this.poll(); } catch (_) {}
+    }
+  }
+  /** 같은 지시문·길이로 이미 만든 효과음(성공 · 파일 있음) — 대본 자동 배치가 다시 만들지 않게 */
+  findDone(prompt, seconds) {
+    const p = String(prompt || '').trim(), sec = Number(seconds);
+    return this.items.find((x) => x.phase === 'done' && x.status === 'done' && x.prompt === p && Number(x.seconds) === sec
+      && (x.files || []).length && fs.existsSync(x.files[0].file)) || null;
   }
   fileOf(id, k) {
     const s = this.get(id);

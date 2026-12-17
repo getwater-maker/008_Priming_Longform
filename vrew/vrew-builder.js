@@ -560,7 +560,7 @@ function addLogoTrack(pj, opt, mediaZip, canvas, log) {
 }
 
 // 🔝 위층 그림·영상(core/overlay-layers) — 그룹 그림보다 늘 위(zIndex 900+). 반환 = 오버레이 순번 → asset id
-async function addOverlayTracks(pj, overlays, mediaZip, canvas, log) {
+async function addOverlayTracks(pj, overlays, mediaZip, canvas, log, sfxTids = null) {
   const out = new Map();
   for (let i = 0; i < (overlays || []).length; i++) {
     const ov = overlays[i];
@@ -575,11 +575,14 @@ async function addOverlayTracks(pj, overlays, mediaZip, canvas, log) {
       pj.files.push({ version: 1, mediaId: mid, sourceOrigin: 'USER', fileSize: fs.statSync(ov.file).size, name: fn, type: 'AVMedia',
         videoAudioMetaInfo: { duration: fileDur, audioInfo: { sampleRate: sr, codec: ext === 'mp3' ? 'mp3' : ext, channelCount: chn } }, sourceFileType: 'BGM', fileLocation: 'IN_MEMORY' });
       const vol = (isFinite(+ov.volume) ? +ov.volume : 30) / 100;
-      pj.props.tracks[tid] = { trackId: tid, mediaId: mid, volume: vol, fade: { in: true, out: true }, sourceIn: 0, sourceOut: fileDur, loop: !ov.once, playbackRate: 1, type: 'bgm' };   // once = 1회 재생(끝나면 멈춘다 · v0.5.59)
+      // 🔊 효과음(ov.sfx · core/sfx-place) = 페이드 없이 1회 — 앞 페이드가 북·문 소리의 첫 타격을 지운다 · MP4 덕킹·짧은 페이드는 옆 파일(sfx)로 알린다
+      const _sx = !!ov.sfx;
+      pj.props.tracks[tid] = { trackId: tid, mediaId: mid, volume: vol, fade: { in: !_sx, out: !_sx }, sourceIn: 0, sourceOut: fileDur, loop: _sx ? false : !ov.once, playbackRate: 1, type: 'bgm' };   // once = 1회 재생(끝나면 멈춘다 · v0.5.59)
       pj.props.assets[aid] = { trackIds: [tid], role: 'sub' };
       mediaZip.push({ src: ov.file, name: fn });
       out.set(i, aid);
-      log(`[Vrew] ➕ 삽입 ${i + 1}: ${path.basename(ov.file)} (오디오 · 음량 ${Math.round(vol * 100)}% · ${ov.once ? '1회' : '반복'})`);
+      if (_sx && sfxTids) sfxTids.push(tid);
+      log(`[Vrew] ➕ 삽입 ${i + 1}: ${path.basename(ov.file)} (${_sx ? '🔊 효과음' : '오디오'} · 음량 ${Math.round(vol * 100)}% · ${_sx || ov.once ? '1회' : '반복'})`);
       continue;
     }
     const mid = uid(), aid = uid(), tid = sid();
@@ -1222,7 +1225,8 @@ async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
     if (nSegGroups) log(`[Vrew] 🎞 켄번스 구간 — 그룹 ${nSegGroups}개 · 자산 ${nSegAssets}개 추가`); }
   // 🔝 위층 그림·영상 — 문장 → [오버레이 순번](아래 → 위)
   const _ovProj = { groups, sentences, overlays: opts.overlays || [] };
-  const _ovAid = await addOverlayTracks(pj, _ovProj.overlays, mediaZip, { w: _canvasW, h: _canvasH }, log);
+  const _sfxTids = [];   // 🔊 효과음 트랙 id — MP4 렌더러가 짧은 페이드·배경음악 덕킹을 하도록 옆 파일(.vrew.fx.json sfx)로 알린다
+  const _ovAid = await addOverlayTracks(pj, _ovProj.overlays, mediaZip, { w: _canvasW, h: _canvasH }, log, _sfxTids);
   const _OL = require('../core/overlay-layers');
   const _ovBy = _ovAid.size ? _OL.bySentence(_ovProj) : new Map();
   // ➕ 클립(자막 줄) 단위 범위(v0.5.65) — 문장 순번·범위를 미리 재 둔다(줄마다 clipIn 으로 거른다)
@@ -1581,6 +1585,7 @@ async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
     const _fxo = { v: 1 };
     if (Object.keys(_transByTrack).length) { _fxo.trans = _transByTrack; log(`[Vrew] 🎬 화면 전환 ${Object.keys(_transByTrack).length}곳 — MP4 에만 들어갑니다(.vrew 에는 담기지 않음)`); }
     if (_bgmIntroTid) _fxo.bgmIntro = _bgmIntroTid;   // 🎵 도입부 배경음 트랙 id(MP4 페이드)
+    if (_sfxTids.length) { _fxo.sfx = _sfxTids; log(`[Vrew] 🔊 효과음 ${_sfxTids.length}개 — MP4 에서는 울리는 동안 배경음악을 낮춥니다(덕킹 · .vrew 에는 담기지 않음)`); }
     if (Object.keys(_fxo).length > 1) fs.writeFileSync(_fxp, JSON.stringify(_fxo), 'utf8');
     else if (fs.existsSync(_fxp)) fs.rmSync(_fxp, { force: true });
   } catch (_) {}

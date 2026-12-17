@@ -86,6 +86,8 @@ function lookFields(o) {
   const cr = VL.normCrop(o.crop); if (cr) out.crop = cr;
   const d = o.dim; if (d && d.w > 0 && d.h > 0) out.dim = { w: Math.round(d.w), h: Math.round(d.h) };
   if (o.kb === 'layerFig') out.kb = 'layerFig';   // 🎞 ㊸ 인물판 층 움직임(core/ken-burns LAYER_KB.fig) — 판 따로 장면이 넣은 삽입만
+  // 🔊 효과음 삽입(6단계 · core/sfx-place) — 짧은 페이드 · 배경음악 덕킹의 원인 · sfxKey = 대본 `> 🔊 효과음:` 줄이 자동으로 넣은 것(다시 만들기 때 같은 줄이면 다시 넣지 않는다)
+  if (o.sfx && (o.kind === 'audio' || kindOf(o.file) === 'audio')) { out.sfx = true; if (o.sfxKey) out.sfxKey = String(o.sfxKey).slice(0, 40); }
   return out;
 }
 /** DTO — 화면용(그룹 번호 · 편 문장 번호 1부터) */

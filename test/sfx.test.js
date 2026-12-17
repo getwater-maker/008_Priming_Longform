@@ -140,7 +140,7 @@ const until = async (svc, cond, max = 10) => { for (let i = 0; i < max && !cond(
   const sv = rd('renderer/src/SfxView.jsx'), mv = rd('renderer/src/MusicView.jsx'), acct = rd('renderer/src/AccountPage.jsx');
   ok(/Powered by Stability AI/.test(sv) && (sv.match(/<SfxAttribution/g) || []).length >= 2 && /<SfxAttribution/.test(mv) && /Powered by Stability AI/.test(acct), '「Powered by Stability AI」 — 효과음 화면·음악 탭 아래·앱 정보');
   const main = rd('main.js');
-  ok((main.match(/sfxSvc\(\)\.create\(/g) || []).length === 2 && /ipcMain\.handle\('sfx-create'[^\n]*source: 'manual'/.test(main), '만들기 = 화면·MCP 같은 sfxSvc().create 두 곳 · 화면 = 직접 입력');
+  ok((main.match(/sfxSvc\(\)\.create\(/g) || []).length === 3 && /ipcMain\.handle\('sfx-create'[^\n]*source: 'manual'/.test(main) && /sfxSvc\(\)\.create\(\{ source: 'script'/.test(main), '만들기 = 화면·MCP·대본 자동 배치(v1.0.89) 같은 sfxSvc().create 세 곳 · 화면 = 직접 입력 · 자동 = 대본');
   ok(/if \(_sfx && _sfx\.activeCount\(\)\) return '효과음 생성'/.test(main), '효과음이 도는 동안 음성·제작을 막는다(gpuBusyReason)');
   const relay = require('../mcp/music-mcp');
   const t = relay.TOOLS.find((x) => x.name === 'music_sfx');

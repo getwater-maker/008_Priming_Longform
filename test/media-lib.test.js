@@ -54,7 +54,7 @@ console.log('\n[3] 실제 앱');
   execFileSync(FF, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:d=1', '-frames:v', '1', path.join(tmp, '진짜그림.png')]);
   execFileSync(FF, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', path.join(tmp, '효과음', '삑소리.wav')]);
   const errors = [];
-  const app = await electron.launch({ args: [ROOT], env: { ...process.env, PM_UI_SMOKE: '1' } });
+  const app = await electron.launch({ args: [ROOT], env: { ...process.env, PM_UI_SMOKE: '1', PM_MUSIC_HOME: path.join(tmp, 'music') } });   // 🔊 v1.0.89 — 효과음 패널은 🎵 음악 탭에서 만든 효과음도 보인다 → 로이 음악 저장소가 아닌 빈 임시 저장소로
   try {
     const win = await app.firstWindow(); win.on('pageerror', (e) => errors.push(String(e)));
     await win.waitForSelector('h1', { timeout: 20000 });
