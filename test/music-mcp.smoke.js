@@ -58,7 +58,7 @@ function fakeServer(mp3) {
 }
 // 🔊 가짜 효과음 엔진(공용 Stable Audio Open README 꼴 · 포트는 PM_SFX_PORT)
 function fakeSao(wav) {
-  const S = { jobs: new Map(), n: 0, posts: [] };
+  const S = { jobs: new Map(), n: 0, posts: [], hold: false, cancels: [] };
   const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };
   S.server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x'); let body = '';
@@ -68,12 +68,22 @@ function fakeSao(wav) {
       if (p === '/health') return send(res, 200, { ok: true, state: 'ready', queue: 0, attribution: 'Powered by Stability AI' });
       if (p === '/v1/sfx' && req.method === 'POST') {
         const b = JSON.parse(body || '{}'); S.posts.push(b);
-        const id = (++S.n).toString(16).padStart(12, '0'); S.jobs.set(id, { b, step: 0 });
+        const id = (++S.n).toString(16).padStart(12, '0'); S.jobs.set(id, { b, step: 0, hold: S.hold, status: 'queued' });
         return send(res, 202, { id, status: 'queued', position: 1, params: { seed: 70 } });
+      }
+      const fileOf = (id, j, k) => ({ url: `/files/20261217/e2e_${id}_${k}.wav`, seconds: j.b.seconds, seed: 70 + k });
+      const c = /^\/v1\/jobs\/([0-9a-f]{12})\/cancel$/.exec(p);   // 엔진 v1.2.0 취소
+      if (c && req.method === 'POST') {
+        const j = S.jobs.get(c[1]); if (!j) return send(res, 404, { error: '없음' });
+        S.cancels.push(c[1]);
+        if (j.status === 'queued') j.status = 'canceled'; else if (j.status === 'running') j.status = 'canceling';
+        return send(res, 200, { id: c[1], status: j.status, progress: 0.3, files: [] });
       }
       const m = /^\/v1\/jobs\/([0-9a-f]{12})$/.exec(p);
       if (m) {
         const j = S.jobs.get(m[1]); if (!j) return send(res, 404, { error: '없음' });
+        if (j.status === 'canceling' || j.status === 'canceled') { j.status = 'canceled'; return send(res, 200, { id: m[1], status: 'canceled', progress: 0.3, files: Array.from({ length: Math.floor((j.b.variants || 1) / 2) }, (_, k) => fileOf(m[1], j, k)) }); }
+        if (j.hold) { j.status = 'running'; return send(res, 200, { id: m[1], status: 'running', progress: 0.3, files: [] }); }
         j.step++;
         const done = j.step >= 2;
         return send(res, 200, { id: m[1], status: done ? 'done' : 'running', files: done ? Array.from({ length: j.b.variants || 1 }, (_, k) => ({ url: `/files/20261217/e2e_${m[1]}_${k}.wav`, seconds: j.b.seconds, seed: 70 + k })) : [] });
@@ -211,6 +221,27 @@ async function waitDone(R, jobId, ms = 30000) {
     ok(ls2.sfxTotal === 1 && ls2.sfx[0].jobId === k1.jobId, 'music_list 에 효과음: ' + ls2.summary);
     const st2 = await C.call('music_status');
     ok(st2.sfx && st2.sfx.engine === 'ready' && /Stability/.test(st2.sfx.attribution), 'music_status 에 효과음 엔진');
+
+    console.log('\n③-3 🔊 효과음 멈추기·진행률(엔진 v1.2.0)');
+    sao.hold = true;
+    const h1 = await C.call('music_sfx', { requestKey: 'e2e-claude-sfx-0003', prompt: 'distant thunder rumble', seconds: 2, variants: 2, name: '천둥' });
+    let hj = h1; for (let i = 0; i < 15 && hj.phase !== 'running'; i++) { await sleep(1000); hj = await C.call('music_job', { jobId: h1.jobId }); }
+    ok(hj.phase === 'running' && hj.progress === 30 && /30%/.test(hj.summary), 'music_job 진행률 30%: ' + hj.summary);
+    await win.locator('[data-testid="sfx-item"]', { hasText: '천둥' }).click();
+    await win.waitForSelector('[data-testid="sfx-progress-bar"]', { timeout: 8000 }).catch(() => {});
+    ok(await win.locator('[data-testid="sfx-progress-bar"]').getAttribute('data-pct').catch(() => '') === '30' && /30%/.test(await win.locator('[data-testid="sfx-progress-bar"]').innerText().catch(() => '')), '진행 칸 진행률 막대 30%');
+    await win.click('[data-testid="sfx-stop"]');
+    await win.waitForSelector('[data-testid="sfx-stopped"]', { timeout: 12000 }).catch(() => {});
+    const stTxt = await win.locator('[data-testid="sfx-phase"]').innerText().catch(() => '');
+    ok(/멈춤/.test(stTxt) && await win.locator('[data-testid="sfx-error"]').count() === 0 && /1개는 남겼습니다/.test(await win.locator('[data-testid="sfx-stopped"]').innerText().catch(() => '')) && await win.locator('[data-testid="sfx-variant"]').count() === 1, '■ 멈추기 → 「멈춤」(실패 글 없음) · 만든 1개 남김 · ▶ 줄 1개: ' + stTxt);
+    ok(await win.locator('[data-testid="sfx-retry"]').innerText() === '↻ 다시 만들기' && await win.locator('[data-testid="sfx-item"]', { hasText: '천둥' }).locator('.ph-sfx-stopped').count() === 1, '[↻ 다시 만들기] · 목록 = 멈춤(실패 색 아님)');
+    const h2 = await C.call('music_sfx', { requestKey: 'e2e-claude-sfx-0004', prompt: 'heavy rain on a window', seconds: 2 });
+    for (let i = 0; i < 10 && (await C.call('music_job', { jobId: h2.jobId })).phase !== 'running'; i++) await sleep(800);
+    const hs = await C.call('music_stop', { jobId: h2.jobId });
+    ok(hs.type === 'sfx' && ['canceling', 'stopped'].includes(hs.phase) && hs.stopped, 'Claude music_stop(효과음 jobId) → ' + hs.summary);
+    const hd = await waitDone(C, h2.jobId, 15000);
+    ok(hd && hd.phase === 'stopped' && !hd.error && sao.cancels.length === 2, 'music_job → 「멈춤」(실패 아님) · 엔진 취소 2번: ' + (hd && hd.summary));
+    sao.hold = false;
     await win.click('[data-testid="music-sub-song"]');
 
     console.log('\n④ AI 연결 설정 창');

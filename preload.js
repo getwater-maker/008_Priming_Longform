@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('api', {
   sfxList: () => ipcRenderer.invoke('sfx-list'),
   sfxCreate: (a) => ipcRenderer.invoke('sfx-create', a),
   sfxRetry: (a) => ipcRenderer.invoke('sfx-retry', a),
+  sfxStop: (a) => ipcRenderer.invoke('sfx-stop', a),
   sfxPlay: (a) => ipcRenderer.invoke('sfx-play', a),
   sfxSave: (a) => ipcRenderer.invoke('sfx-save', a),
   sfxFolder: () => ipcRenderer.invoke('sfx-folder'),

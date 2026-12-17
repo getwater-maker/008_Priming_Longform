@@ -6,6 +6,7 @@
  *   [3] 엔진이 꺼져 있으면 start.ps1 을 부르고, 켜지면 poll 이 이어서 보낸다
  *   [4] 「그래픽 메모리가 모자랍니다」 실패 = 문장 그대로 · 다시 시도(같은 항목 · 서버 열쇠 새로) · 같은 requestKey 로 다시 = 다시 시도
  *   [5] requestKey 중복 방지(출처별) · 서버가 다시 켜져 작업이 사라지면(404) 실패로 알림 · GPU 가 바쁘면 거절
+ *   [5b] 멈추기(엔진 v1.2.0 취소) — 대기 = 바로 멈춤 · 만드는 중 = 멈추는 중 → 멈춤(만든 변형은 남김) · 진행률 · 엔진에 닿지 않으면 닿을 때 · 옛 엔진 · 멈춤은 실패가 아니다
  *   [6] 정적 — 라이선스 표시(화면·앱 정보) · 판 등록 · MCP 도구 · 같은 create 한 곳
  */
 const fs = require('fs'), path = require('path'), os = require('os');
@@ -15,7 +16,7 @@ const ok = (c, m) => { n++; if (c) console.log('  ✓ ' + m); else { bad++; cons
 const { SfxService, normSfx, sfxJobView, ATTRIBUTION } = require('../core/sfx-service');
 
 function fakeSao({ on = true } = {}) {
-  const E = { on, jobs: new Map(), posts: [], n: 0, failNext: '', byKey: new Map() };
+  const E = { on, jobs: new Map(), posts: [], n: 0, failNext: '', byKey: new Map(), hold: false, noCancel: false, cancels: [] };
   const res = (code, body, bin) => ({ ok: code < 400, status: code, json: async () => body, text: async () => JSON.stringify(body || ''), arrayBuffer: async () => { const b = bin || Buffer.alloc(0); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); } });
   E.fetch = async (url, opt = {}) => {
     const u = new URL(url);
@@ -25,24 +26,39 @@ function fakeSao({ on = true } = {}) {
     if (p === '/v1/sfx' && m === 'POST') {
       const b = JSON.parse(opt.body); E.posts.push(b);
       if (/[가-힣]/.test(b.prompt)) return res(400, { error: 'prompt 는 영어로' });
-      if (b.request_key && E.byKey.has(b.request_key)) { const j = E.jobs.get(E.byKey.get(b.request_key)); if (j.status !== 'failed') return res(200, { ...j, duplicate: true }); }
+      if (b.request_key && E.byKey.has(b.request_key)) { const j = E.jobs.get(E.byKey.get(b.request_key)); if (j.status !== 'failed' && j.status !== 'canceled') return res(200, { ...j, duplicate: true }); }
       const id = (++E.n).toString(16).padStart(12, '0');
       const seed = b.seed == null ? 4242 : b.seed;
-      E.jobs.set(id, { id, status: 'queued', step: 0, params: { ...b, seed }, files: [], position: 1, fail: E.failNext });
+      E.jobs.set(id, { id, status: 'queued', step: 0, params: { ...b, seed }, files: [], position: 1, fail: E.failNext, hold: E.hold, progress: 0 });
       E.failNext = '';
       if (b.request_key) E.byKey.set(b.request_key, id);
       return res(202, { id, status: 'queued', position: 1, params: { seed } });
     }
-    let mm = /^\/v1\/jobs\/([0-9a-f]{12})$/.exec(p);
+    const view = (j) => ({ id: j.id, status: j.status, files: j.files, error: j.error || null, position: j.status === 'queued' ? 1 : null, progress: j.progress, finished_at: '2026-12-17 18:00:00' });
+    const fileOf = (j, k) => ({ path: 'X', url: `/files/20261217/${j.id}_s${j.params.seed + k}.wav`, seconds: j.params.seconds, seed: j.params.seed + k });
+    let mm = /^\/v1\/jobs\/([0-9a-f]{12})\/cancel$/.exec(p);   // v1.2.0 취소(README) — 옛 엔진(noCancel)은 이 주소가 없다
+    if (mm && m === 'POST') {
+      if (E.noCancel) return res(404, { error: '없는 주소입니다.' });
+      const j = E.jobs.get(mm[1]); if (!j) return res(404, { error: '그런 작업이 없습니다.' });
+      E.cancels.push(j.id);
+      if (j.status === 'queued') j.status = 'canceled';
+      else if (j.status === 'running') j.status = 'canceling';
+      return res(200, view(j));
+    }
+    mm = /^\/v1\/jobs\/([0-9a-f]{12})$/.exec(p);
     if (mm) {
       const j = E.jobs.get(mm[1]); if (!j) return res(404, { error: '그런 작업이 없습니다.' });
+      if (j.status === 'canceling') { j.status = 'canceled'; const v = j.params.variants || 1; j.files = Array.from({ length: Math.floor(v / 2) }, (_, k) => fileOf(j, k)); return res(200, view(j)); }   // 변형 절반은 이미 만들었다
+      if (j.status === 'canceled') return res(200, view(j));
+      if (j.hold) { j.status = 'running'; j.progress = 0.3; return res(200, view(j)); }
       j.step++;
-      if (j.step === 1) j.status = 'running';
+      if (j.step === 1) { j.status = 'running'; j.progress = 0.5; }
       else if (j.step >= 2) {
+        j.progress = 1;
         if (j.fail) { j.status = 'failed'; j.error = j.fail; }
-        else { j.status = 'done'; j.files = Array.from({ length: j.params.variants || 1 }, (_, k) => ({ path: 'X', url: `/files/20261217/${j.id}_s${j.params.seed + k}.wav`, seconds: j.params.seconds, seed: j.params.seed + k })); }
+        else { j.status = 'done'; j.files = Array.from({ length: j.params.variants || 1 }, (_, k) => fileOf(j, k)); }
       }
-      return res(200, { id: j.id, status: j.status, files: j.files, error: j.error || null, position: j.status === 'queued' ? 1 : null, finished_at: '2026-12-17 18:00:00' });
+      return res(200, view(j));
     }
     mm = /^\/files\/(\d{8})\/(.+\.wav)$/.exec(p);
     if (mm) return res(200, null, Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(200, 7), Buffer.from(mm[2])]));
@@ -135,6 +151,64 @@ const until = async (svc, cond, max = 10) => { for (let i = 0; i < max && !cond(
   const jv = sfxJobView(svc.view(svc.get(v.id)));
   ok(jv.type === 'sfx' && jv.phase === 'done' && jv.files.length === 2 && /완료/.test(jv.summary) && jv.model === 'Stable Audio Open 1.0', 'AI 에게 줄 상태(파일·시드·모델)');
 
+  console.log('\n[5b] 멈추기(엔진 v1.2.0 취소) · 진행률');
+  const c1 = await svc.create({ prompt: 'clock ticking', seconds: 2 });
+  const s1 = await svc.stop(c1.id, 'manual');
+  ok(s1.phaseView === 'stopped' && s1.phaseLabel === '멈춤' && !s1.error && E.cancels.includes(svc.get(c1.id).jobId) && svc.get(c1.id).status === 'canceled', '대기 중 멈추기 = 엔진이 바로 canceled → 「멈춤」(실패 아님 · 오류 글 없음)');
+  ok(!svc.history.some((l) => /효과음 실패: clock/.test(l.text)) && svc.history.some((l) => /효과음 멈춤: clock/.test(l.text)), '기록도 「멈춤」(실패로 적지 않는다)');
+  let we = ''; try { await svc.waitDone(c1.id, { pollMs: 1 }); } catch (e) { we = e.message; } ok(/멈췄습니다/.test(we), '자동 배치 기다리기 = 「멈췄습니다」로 끝(실패 문장 아님)');
+  E.hold = true;
+  const c2 = await svc.create({ prompt: 'rain on a tin roof', seconds: 3, variants: 2, source: 'claude-code', requestKey: 'k-sfx-rain-01' });
+  E.hold = false;
+  await svc.poll();
+  const r2 = svc.view(svc.get(c2.id));
+  ok(r2.phaseView === 'running' && r2.progress === 0.3 && sfxJobView(r2).progress === 30 && / 30%/.test(sfxJobView(r2).summary), '진행률 — 엔진 progress 0.3 → 화면 0.3 · AI 에게 30%');
+  const s2v = await svc.stop(c2.id, 'claude-code');
+  ok(s2v.phaseView === 'canceling' && s2v.phaseLabel === '멈추는 중' && s2v.stopped, '만드는 중 멈추기 = 「멈추는 중」(다음 단계에서 멈춤)');
+  await svc.poll();
+  const d2 = svc.view(svc.get(c2.id));
+  ok(d2.phaseView === 'stopped' && d2.files.length === 1 && fs.statSync(d2.files[0].file).size > 44 && d2.progress === null, '훑기가 canceled 를 받음 → 멈춤 · 이미 만든 변형 1개는 받아 남김');
+  const jv2 = sfxJobView(d2);
+  ok(jv2.phase === 'stopped' && jv2.files.length === 1 && /멈춤/.test(jv2.summary) && !jv2.error, 'AI 에게: phase stopped · 남은 파일 · 실패 아님');
+  const nP = E.posts.length;
+  const again = await svc.create({ prompt: 'rain on a tin roof', seconds: 3, variants: 2, source: 'claude-code', requestKey: 'k-sfx-rain-01' });
+  ok(again.id === c2.id && again.retried && E.posts.length === nP + 1 && /:2$/.test(E.posts[E.posts.length - 1].request_key) && again.progress === null, '멈춘 요청을 같은 requestKey 로 다시 = 같은 항목 새로 만들기(서버 열쇠 :2)');
+  ok(await until(svc, () => svc.get(c2.id).phase === 'done') && svc.get(c2.id).status === 'done' && svc.get(c2.id).files.length === 2, '다시 만들어 완료(변형 2개)');
+  const sx3 = new SfxService({ home: path.join(H2, 'lib5'), fetchImpl: E2.fetch, enginePath: H2, spawnEngine: () => {} });
+  E2.on = false;
+  const c3 = await sx3.create({ prompt: 'owl hoot', seconds: 2 });
+  const st3 = await sx3.stop(c3.id, 'manual');
+  ok(c3.phaseView === 'starting' && st3.phaseView === 'stopped' && !sx3.get(c3.id).jobId, '엔진 켜는 중(아직 안 보냄) 멈추기 = 바로 멈춤');
+  E2.on = true; await sx3.poll();
+  ok(sx3.get(c3.id).phase === 'done' && sx3.get(c3.id).status === 'canceled' && !E2.posts.some((b) => b.prompt === 'owl hoot'), '엔진이 켜져도 멈춘 것은 보내지 않는다');
+  E.hold = true;
+  const c4 = await svc.create({ prompt: 'campfire crackle', seconds: 2 });
+  E.hold = false; await svc.poll();
+  E.on = false;
+  const st4 = await svc.stop(c4.id, 'manual');
+  ok(st4.phaseView === 'canceling' && svc.get(c4.id).stopWanted, '엔진에 닿지 않을 때 멈추기 = 「멈추는 중」으로 남긴다');
+  E.on = true; const nc = E.cancels.length; await svc.poll();
+  ok(E.cancels.length === nc + 1 && !svc.get(c4.id).stopWanted, '닿으면 그때 취소를 보낸다');
+  await svc.poll();
+  ok(svc.view(svc.get(c4.id)).phaseView === 'stopped', '→ 멈춤');
+  E.hold = true;
+  const c5 = await svc.create({ prompt: 'door knock', seconds: 2 });
+  E.hold = false; await svc.poll();
+  E.noCancel = true;
+  let oe = ''; try { await svc.stop(c5.id, 'manual'); } catch (e) { oe = e.message; }
+  E.noCancel = false;
+  ok(/v1\.2\.0/.test(oe) && svc.get(c5.id).phase === 'running' && !svc.get(c5.id).stopWanted, '옛 엔진(취소 주소 없음) = 알리고 그대로 둔다');
+  E.jobs.get(svc.get(c5.id).jobId).hold = false;
+  await until(svc, () => svc.get(c5.id).phase === 'done');
+  const st5 = await svc.stop(c5.id, 'manual');
+  ok(st5.phaseView === 'done' && svc.get(c5.id).status === 'done', '끝난 효과음 멈추기 = 그대로(완료)');
+  E.hold = true;
+  const c6 = await svc.create({ prompt: 'wolf howl', seconds: 2 });
+  E.hold = false; await svc.poll();
+  E.jobs.delete(svc.get(c6.id).jobId);
+  const st6 = await svc.stop(c6.id, 'manual');
+  ok(st6.phaseView === 'stopped', '엔진이 다시 켜져 작업이 없을 때 멈추기 = 멈춤(실패 아님)');
+
   console.log('\n[6] 정적');
   const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
   const sv = rd('renderer/src/SfxView.jsx'), mv = rd('renderer/src/MusicView.jsx'), acct = rd('renderer/src/AccountPage.jsx');
@@ -146,6 +220,9 @@ const until = async (svc, cond, max = 10) => { for (let i = 0; i < max && !cond(
   const t = relay.TOOLS.find((x) => x.name === 'music_sfx');
   ok(t && relay.METHOD.music_sfx === 'sfx' && t.inputSchema.properties.seconds.minimum === 0.5 && ['requestKey', 'prompt', 'seconds'].every((k) => t.inputSchema.required.includes(k)) && /영어/.test(t.description) && /한국어/.test(t.description), 'MCP music_sfx: 0.5초부터 · requestKey·prompt·seconds 필수 · 영어 번역 안내');
   ok(relay.TOOLS.find((x) => x.name === 'music_create').inputSchema.properties.duration.minimum === 10, '곡 music_create 최소 10초는 그대로');
+  ok(/if \(\/\^sfx\/\.test\(id\)\) \{ const v = await sfxSvc\(\)\.stop\(/.test(main) && /ipcMain\.handle\('sfx-stop'[^\n]*sfxSvc\(\)\.stop\(/.test(main) && /sfxStop:/.test(rd('preload.js')), 'MCP music_stop 의 효과음 jobId · 화면 ■ 멈추기 = 같은 sfxSvc().stop');
+  ok(/엔진 v1\.2\.0|효과음/.test(relay.TOOLS.find((x) => x.name === 'music_stop').description) && /sfx/.test(relay.TOOLS.find((x) => x.name === 'music_stop').inputSchema.properties.jobId.description), 'MCP music_stop 설명 — 효과음도 멈춘다');
+  ok(/data-testid="sfx-stop"/.test(sv) && /data-testid="sfx-progress-bar"/.test(sv) && /'stopped'/.test(sv) && /ph-sfx-stopped/.test(rd('renderer/src/music.css')), '화면 — ■ 멈추기 · 진행률 막대 · 멈춤은 실패 색 아님');
   const ED = require('../core/edition');
   ok(ED.FEATURES.music.files.includes('core/sfx-service.js') && ED.FEATURES.music.channels.some((re) => re.test('sfx-create')), '판 등록(파일 · sfx- 채널)');
   const src = rd('core/sfx-service.js').replace(/\/\*[\s\S]*?\*\//, '');

@@ -98,8 +98,8 @@ const TOOLS = [
   },
   {
     name: 'music_stop',
-    description: '만들고 있는 곡 하나(jobId)의 생성을 멈춘다. 만든 데까지는 남는다. 사용자가 멈추라고 했을 때만 부른다.',
-    inputSchema: { type: 'object', properties: { jobId: str('멈출 곡의 jobId') }, required: ['jobId'], additionalProperties: false },
+    description: '만들고 있는 곡 하나 또는 효과음 하나(jobId)의 생성을 멈춘다. 곡은 만든 데까지 남고, 효과음은 대기 중이면 바로 멈추고 만드는 중이면 다음 단계에서 멈춘다(phase 「멈추는 중」 → 「멈춤」 — 실패가 아니다 · 이미 만든 변형은 남는다). 멈춘 효과음을 같은 requestKey 로 music_sfx 에 다시 보내면 새로 만든다. 사용자가 멈추라고 했을 때만 부른다.',
+    inputSchema: { type: 'object', properties: { jobId: str('멈출 곡의 jobId 또는 효과음 jobId(sfx…)') }, required: ['jobId'], additionalProperties: false },
     write: true, destructive: true,
   },
   {

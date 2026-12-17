@@ -30,7 +30,10 @@ const KEY_RE = /^[A-Za-z0-9._:-]{6,80}$/;
 const SAME_CONTENT_MS = 120000;
 const LOG_MAX = 200;
 const SOURCE_LABEL = { claude: 'Claude', codex: 'Codex', manual: '직접 입력', script: '대본', other: '다른 AI' };
-const PHASE_LABEL = { pending: '보내기 전', starting: '엔진 켜는 중', queued: '대기', running: '만드는 중', download: '받는 중', done: '완료', failed: '실패' };
+const PHASE_LABEL = { pending: '보내기 전', starting: '엔진 켜는 중', queued: '대기', running: '만드는 중', canceling: '멈추는 중', download: '받는 중', done: '완료', stopped: '멈춤', failed: '실패' };
+// 끝난 항목(phase 'done')의 status → 화면 단계: done = 완료 · canceled = 멈춤(실패 아님 · 엔진 v1.2.0 취소) · 그 밖 = 실패
+const endView = (st) => (st === 'done' ? 'done' : st === 'canceled' ? 'stopped' : 'failed');
+const canRedo = (s) => s.phase === 'done' && (s.status === 'failed' || s.status === 'canceled');   // 다시 시도할 수 있는 끝 = 실패·멈춤
 const START_WAIT_MS = 3 * 60 * 1000;   // 켜기를 부탁한 뒤 이만큼 안 켜지면 실패로 알린다
 
 function normSource(src) {
@@ -135,9 +138,11 @@ class SfxService {
   view(s) {
     const lv = this.live.get(s.id) || {};
     const src = s.source || 'manual';
-    const ph = s.phase === 'done' ? (s.status === 'done' ? 'done' : 'failed') : s.phase;
+    const ph = s.phase === 'done' ? endView(s.status) : (s.stopWanted && s.phase !== 'download') ? 'canceling' : s.phase;
+    const pg = Number(lv.progress);
     return { ...s, source: src, sourceLabel: SOURCE_LABEL[src] || src, phaseView: ph, phaseLabel: PHASE_LABEL[ph] || ph,
-      position: lv.position || null, offline: !!lv.offline, wait: lv.wait || '' };
+      position: lv.position || null, offline: !!lv.offline, wait: lv.wait || '',
+      progress: s.phase !== 'done' && Number.isFinite(pg) ? Math.max(0, Math.min(1, pg)) : null };   // 0~1 · 엔진 v1.2.0 의 progress(변형 전체 합산) — 옛 엔진이면 null
   }
   list() { return { items: this.items.map((s) => this.view(s)), log: this.history.slice(-60), attribution: ATTRIBUTION, model: MODEL_NAME, license: LICENSE }; }
 
@@ -154,7 +159,7 @@ class SfxService {
     const req = normSfx(a);
     const dup = this._dupOf(source, key, req);
     if (dup) {
-      if (dup.phase === 'done' && dup.status === 'failed' && key && dup.reqKey === key) return this.retry(dup.id, source);   // 같은 키로 다시 = 실패한 것 다시 시도
+      if (canRedo(dup) && key && dup.reqKey === key) return this.retry(dup.id, source);   // 같은 키로 다시 = 실패·멈춘 것 다시 시도
       return { ...this.view(dup), duplicate: true };
     }
     if (key && this.keyed.has(key)) return { ...this.view(this.keyed.get(key)), duplicate: true };
@@ -182,13 +187,14 @@ class SfxService {
     return this.items.find((x) => x.source === source && now - Date.parse(x.createdAt || 0) < SAME_CONTENT_MS && x.phase !== 'done'
       && x.prompt === req.prompt && Number(x.seconds) === req.seconds && Number(x.variants) === req.variants) || null;
   }
-  /** 실패한 항목을 다시 보낸다(같은 항목 · 서버 열쇠는 새 시도 번호로) */
+  /** 실패·멈춘 항목을 다시 보낸다(같은 항목 · 서버 열쇠는 새 시도 번호로) */
   async retry(id, source) {
     const s = this.get(id);
-    if (!(s.phase === 'done' && s.status === 'failed')) return this.view(s);
+    if (!canRedo(s)) return this.view(s);
     const why = s.gpuOk ? null : this.gpuBusy();
     if (why) throw new Error(`지금 이 PC 의 그래픽카드로 ${why} 중입니다 — 끝난 뒤 다시 시도하세요.`);
-    s.attempt = (s.attempt || 1) + 1; s.phase = 'pending'; s.status = 'pending'; s.jobId = ''; s.error = ''; s.doneAt = ''; s.files = [];
+    s.attempt = (s.attempt || 1) + 1; s.phase = 'pending'; s.status = 'pending'; s.jobId = ''; s.error = ''; s.doneAt = ''; s.files = []; delete s.stopWanted;
+    this.live.delete(s.id);
     const src = normSource(source);
     this.note(`${src !== 'manual' ? `[${SOURCE_LABEL[src]}] ` : ''}효과음 다시 시도: ${s.title} (${s.attempt}번째)`);
     this.persist();
@@ -243,14 +249,12 @@ class SfxService {
       const lv = this.live.get(s.id) || {}; this.live.set(s.id, lv);
       if (s.phase === 'pending' || s.phase === 'starting') { await this._send(s); }
       else if (s.phase === 'download') { await this._finish(s, null); }
+      else if (s.stopWanted) { try { await this._cancel(s); } catch (_) { lv.offline = true; } }   // 멈추기를 눌렀을 때 엔진에 닿지 않았다 — 닿으면 그때 보낸다
       else {
         try {
           const j = await (await this._req('/v1/jobs/' + s.jobId, {}, 5000)).json();
-          lv.offline = false; lv.position = j.position || null;
-          s.status = String(j.status || s.status);
-          if (s.status === 'running') s.phase = 'running';
-          else if (s.status === 'failed') this._fail(s, j.error);
-          else if (s.status === 'done') { s.phase = 'download'; await this._finish(s, j); }
+          lv.offline = false;
+          await this._apply(s, j);
         } catch (e) {
           if (e.status === 404) this._fail(s, '효과음 엔진이 다시 켜져 이 작업이 사라졌습니다 — [다시 시도]를 누르세요.');
           else lv.offline = true;
@@ -261,33 +265,66 @@ class SfxService {
     if (changed) this.persist();
     return { active: this.activeCount(), changed };
   }
+  /** 엔진이 준 작업 상태를 항목에 반영(훑기·멈추기 응답 공용) */
+  async _apply(s, j) {
+    const lv = this.live.get(s.id) || {}; this.live.set(s.id, lv);
+    lv.position = j.position || null;
+    if (j.progress != null && Number.isFinite(Number(j.progress))) lv.progress = Number(j.progress);
+    s.status = String(j.status || s.status);
+    if (s.status === 'running') s.phase = 'running';
+    else if (s.status === 'canceling') s.phase = 'canceling';
+    else if (s.status === 'canceled') await this._canceled(s, j);
+    else if (s.status === 'failed') this._fail(s, j.error);
+    else if (s.status === 'done') { s.phase = 'download'; await this._finish(s, j); }
+  }
+  /**
+   * ■ 멈추기(화면 · MCP music_stop) — 엔진 v1.2.0 `POST /v1/jobs/<id>/cancel`.
+   *   보내기 전·엔진 켜는 중 = 엔진에 보낸 것이 없어 바로 멈춤 · 대기 = 엔진이 곧바로 canceled · 만드는 중 = canceling(다음 단계에서 멈춤) → 훑기가 canceled 를 받는다
+   *   엔진에 닿지 않으면 stopWanted 를 남기고 닿을 때 보낸다 · 멈춤은 실패가 아니다(phaseView 'stopped') · 이미 만든 변형은 받아 둔다
+   */
+  async stop(id, source) {
+    const s = this.get(id);
+    if (s.phase === 'done' || s.phase === 'download') return this.view(s);
+    const src = normSource(source);
+    this.note(`${src !== 'manual' ? `[${SOURCE_LABEL[src]}] ` : ''}효과음 멈추기: ${s.title}`);
+    if (!s.jobId) { await this._canceled(s, null); this.persist(); return { ...this.view(s), stopped: true }; }
+    s.stopWanted = true;
+    try { await this._cancel(s); }
+    catch (e) { if (e.oldEngine) { delete s.stopWanted; this.persist(); throw e; } const lv = this.live.get(s.id) || {}; lv.offline = true; this.live.set(s.id, lv); }   // stopWanted 가 남아 훑기가 닿을 때 보낸다
+    this.persist();
+    return { ...this.view(s), stopped: true };
+  }
+  async _cancel(s) {
+    let j;
+    try { j = await (await this._req('/v1/jobs/' + s.jobId + '/cancel', { method: 'POST' }, 8000)).json(); }
+    catch (e) {
+      if (e.status !== 404) throw e;
+      let alive = null;   // 404 = 그 작업이 없다(엔진이 다시 켜짐) | 옛 엔진이라 취소 주소가 없다 — 작업을 물어 가른다
+      try { alive = await (await this._req('/v1/jobs/' + s.jobId, {}, 5000)).json(); } catch (e2) { if (e2.status !== 404) throw e2; }
+      if (!alive) { await this._canceled(s, null); return; }
+      const err = new Error('이 효과음 엔진은 멈추기를 지원하지 않습니다(엔진 v1.2.0 이상 필요) — 끝날 때까지 기다리세요.'); err.oldEngine = true; throw err;
+    }
+    delete s.stopWanted;
+    await this._apply(s, j || {});   // canceled = 멈춤 · canceling = 다음 단계에서 멈춤(훑기가 받는다) · 이미 끝난 작업(done·failed)은 그 결과대로
+  }
+  /** 멈춤으로 끝낸다 — 엔진이 이미 만든 변형이 있으면 받아 둔다(받기 실패는 멈춤을 막지 않는다) */
+  async _canceled(s, job) {
+    let out = [];
+    const files = job && Array.isArray(job.files) ? job.files : [];
+    if (files.length) { try { out = await this._download(s, job); } catch (_) { out = []; } }
+    s.files = out; s.phase = 'done'; s.status = 'canceled'; s.error = ''; s.doneAt = new Date().toISOString(); delete s.stopWanted;
+    this.live.delete(s.id);
+    this.note(`효과음 멈춤: ${s.title}${out.length ? ` · 만든 ${out.length}개는 남김` : ''}`);
+    this.log(`🔊 효과음 멈춤${out.length ? ` — 만든 ${out.length}개는 남김` : ''}`);
+  }
   /** 결과 받기 — 서버 파일을 음악 저장소 sfx/audio 로 복사 + 출처 .json */
   async _finish(s, job) {
     try {
       if (!job) job = await (await this._req('/v1/jobs/' + s.jobId, {}, 5000)).json();
-      const files = Array.isArray(job.files) ? job.files : [];
-      if (!files.length) throw new Error('효과음 엔진이 파일을 주지 않았습니다');
-      const out = [];
-      for (let k = 0; k < files.length; k++) {
-        const f = files[k];
-        const dest = path.join(this.home, 'audio', `${s.id}_${k + 1}.wav`);
-        if (!(fs.existsSync(dest) && fs.statSync(dest).size > 44)) {
-          if (!/^\/files\/\d{8}\/[^/]+\.wav$/.test(String(f.url || ''))) throw new Error('효과음 파일 주소가 이상합니다');
-          const r = await this._req(f.url, {}, 60000);
-          const buf = Buffer.from(await r.arrayBuffer());
-          if (buf.length <= 44) throw new Error('빈 효과음 파일');
-          fs.mkdirSync(path.dirname(dest), { recursive: true });
-          const tmp = dest + '.' + crypto.randomBytes(4).toString('hex') + '.part';
-          fs.writeFileSync(tmp, buf); fs.renameSync(tmp, dest);
-        }
-        const seed = Number.isInteger(f.seed) ? f.seed : (s.seed != null ? s.seed + k : null);
-        atomicJson(dest.replace(/\.wav$/, '.json'), {
-          prompt: s.prompt, seconds: Number(f.seconds) || s.seconds, seed, model: MODEL, modelName: MODEL_NAME, license: LICENSE, attribution: ATTRIBUTION,
-          source: s.source, sourceName: s.sourceName || '', app: 'priming-longform', requestedAt: s.createdAt, madeAt: job.finished_at || '', engineJob: s.jobId,
-        });
-        out.push({ file: dest, seed, seconds: Number(f.seconds) || s.seconds });
-      }
+      const out = await this._download(s, job);
+      if (!out.length) throw new Error('효과음 엔진이 파일을 주지 않았습니다');
       s.files = out; s.phase = 'done'; s.status = 'done'; s.doneAt = new Date().toISOString(); s.error = '';
+      this.live.delete(s.id);
       this.note(`효과음 완료: ${s.title} · ${out.length}개`);
       this.log(`🔊 효과음 완료 — ${out.length}개`);
       return true;
@@ -296,6 +333,31 @@ class SfxService {
       if (e.status === 404) this._fail(s, '효과음 엔진에서 결과 파일이 사라졌습니다 — [다시 시도]를 누르세요.');
       return false;
     }
+  }
+  /** 엔진 결과 파일을 음악 저장소 sfx/audio 로 복사 + 출처 .json → [{file, seed, seconds}] (완료·멈춤 공용) */
+  async _download(s, job) {
+    const files = Array.isArray(job && job.files) ? job.files : [];
+    const out = [];
+    for (let k = 0; k < files.length; k++) {
+      const f = files[k];
+      const dest = path.join(this.home, 'audio', `${s.id}_${k + 1}.wav`);
+      if (!(fs.existsSync(dest) && fs.statSync(dest).size > 44)) {
+        if (!/^\/files\/\d{8}\/[^/]+\.wav$/.test(String(f.url || ''))) throw new Error('효과음 파일 주소가 이상합니다');
+        const r = await this._req(f.url, {}, 60000);
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length <= 44) throw new Error('빈 효과음 파일');
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const tmp = dest + '.' + crypto.randomBytes(4).toString('hex') + '.part';
+        fs.writeFileSync(tmp, buf); fs.renameSync(tmp, dest);
+      }
+      const seed = Number.isInteger(f.seed) ? f.seed : (s.seed != null ? s.seed + k : null);
+      atomicJson(dest.replace(/\.wav$/, '.json'), {
+        prompt: s.prompt, seconds: Number(f.seconds) || s.seconds, seed, model: MODEL, modelName: MODEL_NAME, license: LICENSE, attribution: ATTRIBUTION,
+        source: s.source, sourceName: s.sourceName || '', app: 'priming-longform', requestedAt: s.createdAt, madeAt: job.finished_at || '', engineJob: s.jobId,
+      });
+      out.push({ file: dest, seed, seconds: Number(f.seconds) || s.seconds });
+    }
+    return out;
   }
   /**
    * 🔊 6단계 — 끝날 때까지 기다린다(만들기 안의 자동 배치 · core/sfx-directives) → 끝난 항목 보기 | 실패·중단이면 던진다.
@@ -306,7 +368,7 @@ class SfxService {
     const t0 = Date.now();
     for (;;) {
       const s = this.get(id);
-      if (s.phase === 'done') { if (s.status === 'failed') throw new Error(s.error || '효과음을 만들지 못했습니다'); return this.view(s); }
+      if (s.phase === 'done') { if (s.status === 'canceled') throw new Error('효과음을 멈췄습니다'); if (s.status !== 'done') throw new Error(s.error || '효과음을 만들지 못했습니다'); return this.view(s); }
       if (abort()) throw new Error('중단됨');
       if (Date.now() - t0 > timeoutMs) throw new Error('효과음이 제때 끝나지 않았습니다(시간 초과)');
       await nap(pollMs);
@@ -334,13 +396,15 @@ function sfxJobView(v) {
     seconds: v.seconds, variants: v.variants, source: v.sourceLabel || '직접 입력', requestedAt: v.createdAt, model: MODEL_NAME };
   if (v.seed != null) o.seed = v.seed;
   if (v.position) o.queuePosition = v.position;
+  if (v.progress != null) o.progress = Math.round(v.progress * 100);   // % · 엔진 v1.2.0
   if (v.wait) o.note = v.wait;
   else if (v.offline && v.phase !== 'done') o.note = '효과음 엔진에 닿지 않습니다 — 켜지면 이어서 보냅니다';
-  if (v.phaseView === 'done') { o.doneAt = v.doneAt; o.files = (v.files || []).map((f) => ({ file: f.file, seed: f.seed, seconds: f.seconds })); }
+  if (v.phaseView === 'done' || (v.phaseView === 'stopped' && (v.files || []).length)) { o.doneAt = v.doneAt; o.files = (v.files || []).map((f) => ({ file: f.file, seed: f.seed, seconds: f.seconds })); }   // 멈춤 = 그때까지 만든 변형만
   if (v.error) o.error = v.error;
   if (v.duplicate) o.duplicate = true;
   if (v.retried) o.retried = true;
-  o.summary = `🔊 ${o.title} — ${o.phaseLabel}${o.files ? ` · ${o.files.length}개` : ''}${o.error ? ` · ${o.error}` : ''}${o.duplicate ? ' (이미 받은 요청 — 새로 만들지 않음)' : ''}${o.retried ? ' (실패한 요청을 다시 보냄)' : ''}`;
+  if (v.stopped) o.stopped = true;
+  o.summary = `🔊 ${o.title} — ${o.phaseLabel}${o.files ? ` · ${o.files.length}개` : ''}${o.error ? ` · ${o.error}` : ''}${o.duplicate ? ' (이미 받은 요청 — 새로 만들지 않음)' : ''}${o.retried ? ' (실패·멈춘 요청을 다시 보냄)' : ''}${o.progress != null && !o.files ? ` · ${o.progress}%` : ''}`;
   return o;
 }
 

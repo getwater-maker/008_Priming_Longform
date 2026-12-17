@@ -96,9 +96,15 @@ export default function SfxView({ busy, act, setMsg }) {
       {!cur ? <p className="mu-note">오른쪽 목록에서 효과음을 고르세요.</p> : (<>
         <div className="mu-title">{cur.title}</div>
         <p className="mu-note" data-testid="sfx-phase" data-phase={cur.phaseView}><b>{cur.phaseLabel}</b>{cur.position && cur.phaseView === 'queued' ? ` · ${cur.position}번째` : ''}{cur.wait ? ` · ${cur.wait}` : ''}{cur.offline && cur.phase !== 'done' && !cur.wait ? ' · 엔진에 닿지 않습니다(켜지면 이어서 보냅니다)' : ''}</p>
+        {cur.progress != null && ['queued', 'running', 'canceling'].includes(cur.phaseView) && (
+          <div className="sfx-prog" data-testid="sfx-progress-bar" data-pct={Math.round(cur.progress * 100)} title="엔진이 알려 준 진행률(변형 전체 합산)">
+            <i style={{ width: Math.round(cur.progress * 100) + '%' }} /><span>{Math.round(cur.progress * 100)}%</span>
+          </div>)}
         {cur.error && <p className="mu-err" data-testid="sfx-error">{cur.error}</p>}
-        {cur.phaseView === 'failed' && <button disabled={busy} onClick={() => act(async () => { await api.sfxRetry({ id: cur.id }); await refresh(); })} data-testid="sfx-retry">↻ 다시 시도</button>}
-        {cur.phaseView === 'done' && (cur.files || []).map((f, k) => (
+        {cur.phaseView === 'stopped' && <p className="mu-note" data-testid="sfx-stopped">멈췄습니다{(cur.files || []).length ? ` — 그때까지 만든 ${cur.files.length}개는 남겼습니다` : ''}.</p>}
+        {['pending', 'starting', 'queued', 'running'].includes(cur.phaseView) && <button disabled={busy} title="효과음 만들기를 멈춥니다(대기 중이면 바로 · 만드는 중이면 다음 단계에서)" onClick={() => act(async () => { await api.sfxStop({ id: cur.id }); await refresh(); })} data-testid="sfx-stop">■ 멈추기</button>}
+        {(cur.phaseView === 'failed' || cur.phaseView === 'stopped') && <button disabled={busy} onClick={() => act(async () => { await api.sfxRetry({ id: cur.id }); await refresh(); })} data-testid="sfx-retry">↻ {cur.phaseView === 'stopped' ? '다시 만들기' : '다시 시도'}</button>}
+        {(cur.phaseView === 'done' || cur.phaseView === 'stopped') && (cur.files || []).map((f, k) => (
           <div key={k} className="sfx-var" data-testid="sfx-variant">
             <span>#{k + 1}{f.seed != null ? ` · 시드 ${f.seed}` : ''}</span>
             <button disabled={busy} onClick={() => play(cur, k)} data-testid="sfx-play">▶ 재생</button>
@@ -126,7 +132,7 @@ export default function SfxView({ busy, act, setMsg }) {
         {items.map((it) => (
           <div key={it.id} className={'mu-song' + (it.id === sel ? ' sel' : '')} onClick={() => setSel(it.id)} data-testid="sfx-item">
             <div className="mu-song-t">{it.title}{it.source && it.source !== 'manual' ? <span className={'mu-src mu-src-' + it.source} data-testid="sfx-item-src">{it.sourceLabel}</span> : null}</div>
-            <div className="mu-song-m">{it.seconds}초 × {it.variants} · {kst(it.createdAt)} · <b className={'ph-' + it.phaseView}>{it.phaseLabel}</b></div>
+            <div className="mu-song-m">{it.seconds}초 × {it.variants} · {kst(it.createdAt)} · <b className={'ph-' + (it.phaseView === 'stopped' ? 'sfx-stopped' : it.phaseView)} data-testid="sfx-item-phase">{it.phaseLabel}{it.progress != null && it.phaseView === 'running' ? ` ${Math.round(it.progress * 100)}%` : ''}</b></div>
           </div>
         ))}
         {!items.length && <p className="mu-note">아직 만든 효과음이 없습니다.</p>}

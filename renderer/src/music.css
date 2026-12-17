@@ -106,3 +106,8 @@
 .sfx-var { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); }
 .sfx-var > span { font-size: var(--fs-sm); color: var(--base); min-width: 90px; }
 .sfx-var audio { flex-basis: 100%; margin: 4px 0; }
+/* 🔊 효과음 진행률(엔진 v1.2.0 progress) · 멈춤은 실패 색이 아니다 */
+.sfx-prog { position: relative; height: 16px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 2px 0 8px; }
+.sfx-prog > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); transition: width .4s; }
+.sfx-prog > span { position: relative; display: block; text-align: center; font-size: var(--fs-sm); line-height: 16px; color: var(--base); }
+.mu-song-m .ph-sfx-stopped, .mu-song-m .ph-canceling { color: var(--muted); }

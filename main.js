@@ -13617,7 +13617,11 @@ const MUSIC_MCP_METHODS = {
     logToFile(`🔊 [음악 MCP] 효과음 ${v.duplicate ? '(같은 요청 — 건너뜀)' : v.retried ? '다시 시도' : '요청'} — ${String(a.client || '?').slice(0, 40)}`);
     return require('./core/sfx-service').sfxJobView(v);
   },
-  stop: async (a = {}) => { const m = musicSvc(); const s = await m.stop(String(a.jobId || ''), a.client); musicKick(); _musicNotify(); return MAC().jobView(s, await _musicEngineState()); },
+  stop: async (a = {}) => {
+    const id = String(a.jobId || '');
+    if (/^sfx/.test(id)) { const v = await sfxSvc().stop(id, a.client || 'unknown'); sfxKick(); _musicNotify(); logToFile(`🔊 [음악 MCP] 효과음 멈추기 — ${String(a.client || '?').slice(0, 40)}`); return require('./core/sfx-service').sfxJobView(v); }   // 🔊 효과음 jobId = 엔진 v1.2.0 취소(화면 ■ 멈추기와 같은 sfxSvc().stop)
+    const m = musicSvc(); const s = await m.stop(id, a.client); musicKick(); _musicNotify(); return MAC().jobView(s, await _musicEngineState());
+  },
   // 🎵 플리 — 양식 읽기 · 곡 목록 보내기(검증 후 적용 · 곡 생성은 사람이 앱에서 · ⛔ plRun 을 여기 넣지 않는다)
   playlistForm: async (a = {}) => musicSvc().plForm(a.id ? String(a.id) : ''),
   playlistPlan: async (a = {}) => {
@@ -13745,6 +13749,7 @@ ipcMain.handle('sfx-engine-start', () => sfxSvc().engineStart());
 ipcMain.handle('sfx-list', () => { const x = sfxSvc(); if (x.activeCount()) sfxKick(); return x.list(); });
 ipcMain.handle('sfx-create', async (_e, a = {}) => { const { requestKey, ...req } = a || {}; const r = await sfxSvc().create({ ...req, source: 'manual' }); sfxKick(); return r; });   // 화면 = 언제나 「직접 입력」
 ipcMain.handle('sfx-retry', async (_e, a = {}) => { const r = await sfxSvc().retry(String(a.id || ''), 'manual'); sfxKick(); return r; });
+ipcMain.handle('sfx-stop', async (_e, a = {}) => { const r = await sfxSvc().stop(String(a.id || ''), 'manual'); sfxKick(); return r; });   // ■ 멈추기(엔진 v1.2.0 취소) — MCP music_stop 과 같은 sfxSvc().stop
 ipcMain.handle('sfx-play', (_e, a = {}) => ({ file: sfxSvc().fileOf(String(a.id || ''), a.k).file }));
 ipcMain.handle('sfx-save', async (_e, a = {}) => {
   const x = sfxSvc(); const s = x.get(String(a.id || '')); const f = x.fileOf(s.id, a.k);
