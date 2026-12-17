@@ -13414,6 +13414,7 @@ ipcMain.handle('set-mode', (_e, args = {}) => {
 function gpuBusyReason() {
   if (S.voiceDesignActive) return '보이스디자인';
   if (_music && _music.activeCount()) return '음악 생성';   // 🎵 v1.0.81 — 음악 엔진이 그래픽 메모리를 쓰는 동안 음성·제작을 막는다
+  if (_sfx && _sfx.activeCount()) return '효과음 생성';     // 🔊 v1.0.88 — 효과음 엔진(Stable Audio Open)도 같은 그래픽카드를 쓴다
   return null;
 }
 
@@ -13423,6 +13424,18 @@ function gpuBusyReason() {
 //   ⛔ 커버(참고곡 = SheetSage2 CC BY-NC) 없음 · ⛔ 원격(메인 PC)·MCP 는 다음 단계 · 바깥 링크는 openLink 만.
 let _music = null;
 let _musicTimer = null;
+function _spawnPs1Hidden(ps1, what) {   // 엔진 start.ps1 을 숨긴 창으로(음악·효과음 공용)
+  if (process.env.PM_UI_SMOKE) throw new Error('시험 실행에서는 엔진을 켜지 않습니다');
+  const { spawn } = require('child_process');
+  const ch = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1], { detached: true, windowsHide: true, stdio: 'ignore' });
+  ch.on('error', (e) => log(`${what} 켜기 실패: ` + e.message));
+  ch.unref();
+}
+function _musicGpuBusy() {
+  if (S.voiceDesignActive) return '보이스디자인';
+  if (_lanePending.localGpu > 0 || _lanePending.tts > 0) return '음성·그림 만들기';
+  return null;
+}
 function musicSvc() {
   if (_music) return _music;
   const { MusicService } = require('./core/music-service');
@@ -13432,19 +13445,8 @@ function musicSvc() {
     defaultEnginePath: process.env.PM_MUSIC_HOME ? '' : aceHome,   // 🧪 시험은 진짜 엔진을 켜지 않는다
     // 🧪 E2E 가짜 엔진 포트(PM_UI_SMOKE 일 때만 — 로이 PC 의 진짜 엔진(23765)을 시험이 건드리지 않게)
     ports: process.env.PM_UI_SMOKE && Number(process.env.PM_MUSIC_PORT) > 0 ? [Number(process.env.PM_MUSIC_PORT), Number(process.env.PM_MUSIC_PORT)] : undefined,
-    gpuBusy: () => {
-      if (S.voiceDesignActive) return '보이스디자인';
-      if (_lanePending.localGpu > 0 || _lanePending.tts > 0) return '음성·그림 만들기';
-      return null;
-    },
-    spawnEngine: (ps1) => {
-      if (process.env.PM_UI_SMOKE) throw new Error('시험 실행에서는 엔진을 켜지 않습니다');
-      const { spawn } = require('child_process');
-      const ch = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1], { detached: true, windowsHide: true, stdio: 'ignore' });
-      ch.on('error', (e) => log('🎵 음악 엔진 켜기 실패: ' + e.message));
-      ch.unref();
-      log('🎵 음악 엔진 켜는 중 — 모델을 올리는 데 몇 분 걸립니다');
-    },
+    gpuBusy: _musicGpuBusy,
+    spawnEngine: (ps1) => { _spawnPs1Hidden(ps1, '🎵 음악 엔진'); log('🎵 음악 엔진 켜는 중 — 모델을 올리는 데 몇 분 걸립니다'); },
   });
   if (_music.activeCount() || _music.runningPl()) musicKick();   // 지난번에 만들던 곡·플리 줄 — 이어서
   return _music;
@@ -13540,14 +13542,15 @@ function _musicEngineState() { return musicSvc().status().then((s) => s.state).c
 const MUSIC_MCP_METHODS = {
   hello: async (a) => { MAC().noteSeen(musicSvc().home, a && a.client, a && a.version); logToFile(`🎵 [음악 MCP] 연결됨 — ${String((a && a.client) || '?').slice(0, 40)}`); _musicNotify(); return { ok: true }; },
   status: async () => {
-    const m = musicSvc(); const st = await m.status(); const why = m.gpuBusy();
+    const m = musicSvc(); const st = await m.status(); const why = m.gpuBusy(); const sx = await sfxSvc().status();
     const MPh = require('./core/music-phase');
     const label = MPh.ENGINE_LABEL[st.state] || st.state;
     return {
       running: true, target: '이 PC', engine: st.state, engineLabel: label, busy: st.busy, activeSongs: m.activeCount(),
       playlistRunning: !!m.runningPl(), gpuBlocked: why || null, canCreate: st.state === 'ready' && !why && !m.runningPl(),
       license: '음악 생성 모델: ACE Music V1 Flash (https://acemusic.ai)',
-      summary: `생성 위치: 이 PC · 엔진: ${label}${why ? ` · ⛔ 그래픽카드로 ${why} 중(끝나면 요청)` : ''}${m.runningPl() ? ' · 플리 곡 줄이 도는 중' : ''}${st.state === 'off' ? ' — 앱 🎵 음악 탭에서 [▶ 엔진 켜기]를 눌러야 합니다' : ''}`,
+      sfx: { engine: sx.state, queue: sx.queue, active: sfxSvc().activeCount(), model: 'Stable Audio Open 1.0', attribution: sx.attribution, note: sx.state === 'off' ? '꺼져 있어도 music_sfx 요청 때 앱이 켭니다' : '' },
+      summary: `생성 위치: 이 PC · 음악 엔진: ${label}${why ? ` · ⛔ 그래픽카드로 ${why} 중(끝나면 요청)` : ''}${m.runningPl() ? ' · 플리 곡 줄이 도는 중' : ''}${st.state === 'off' ? ' — 앱 🎵 음악 탭에서 [▶ 엔진 켜기]를 눌러야 합니다' : ''} · 효과음 엔진: ${sx.state}${sx.state === 'off' ? '(요청하면 켭니다)' : ''}`,
     };
   },
   project: async () => _musicProject(),
@@ -13558,12 +13561,25 @@ const MUSIC_MCP_METHODS = {
     musicKick(); _musicNotify();
     return MAC().jobView(song, await _musicEngineState());
   },
-  job: async (a = {}) => { const m = musicSvc(); const s = m.view(m.get(String(a.jobId || ''))); return MAC().jobView(s, await _musicEngineState()); },
+  job: async (a = {}) => {
+    const id = String(a.jobId || '');
+    if (/^sfx/.test(id)) { const x = sfxSvc(); return require('./core/sfx-service').sfxJobView(x.view(x.get(id))); }   // 🔊 효과음 jobId
+    const m = musicSvc(); const s = m.view(m.get(id)); return MAC().jobView(s, await _musicEngineState());
+  },
   list: async (a = {}) => {
     const m = musicSvc(); const lim = Math.max(1, Math.min(100, Number.isFinite(+a.limit) ? Math.floor(+a.limit) : 20));
     const eng = await _musicEngineState(); const l = m.list();
     const songs = l.songs.slice(0, lim).map((s) => MAC().jobView(s, eng));
-    return { total: l.songs.length, songs, log: l.log.slice(-10).map((x) => x.text), summary: `음악함 ${l.songs.length}곡${l.songs.length > songs.length ? `(최근 ${songs.length}곡)` : ''}` };
+    const xl = sfxSvc().list(); const sfx = xl.items.slice(0, lim).map(require('./core/sfx-service').sfxJobView);
+    return { total: l.songs.length, songs, sfxTotal: xl.items.length, sfx, log: l.log.slice(-10).map((x) => x.text), summary: `음악함 ${l.songs.length}곡${l.songs.length > songs.length ? `(최근 ${songs.length}곡)` : ''} · 효과음 ${xl.items.length}건` };
+  },
+  // 🔊 효과음 — 화면 [효과음 만들기]와 같은 sfxSvc().create 한 곳 · 엔진이 꺼져 있으면 앱이 켠다 · 곧바로 jobId(sfx…) → music_job 으로 조회
+  sfx: async (a = {}) => {
+    const args = { requestKey: a.requestKey, prompt: a.prompt, seconds: a.seconds, variants: a.variants, seed: a.seed, name: a.name, source: a.client || 'unknown' };
+    const v = await sfxSvc().create(args);
+    sfxKick(); _musicNotify();
+    logToFile(`🔊 [음악 MCP] 효과음 ${v.duplicate ? '(같은 요청 — 건너뜀)' : v.retried ? '다시 시도' : '요청'} — ${String(a.client || '?').slice(0, 40)}`);
+    return require('./core/sfx-service').sfxJobView(v);
   },
   stop: async (a = {}) => { const m = musicSvc(); const s = await m.stop(String(a.jobId || ''), a.client); musicKick(); _musicNotify(); return MAC().jobView(s, await _musicEngineState()); },
   // 🎵 플리 — 양식 읽기 · 곡 목록 보내기(검증 후 적용 · 곡 생성은 사람이 앱에서 · ⛔ plRun 을 여기 넣지 않는다)
@@ -13592,6 +13608,53 @@ ipcMain.handle('music-draft-restore', () => {
   const m = musicSvc(); const d = m.draftGet() || {};
   const prev = d.prevDraft || {}; m.draftSave(prev); return prev;
 });
+// ── 🔊 효과음(v1.0.88 · 음악 탭 [효과음]) — 이 PC 의 공용 효과음 엔진 Stable Audio Open(포트 23766 · 롱폼·쇼츠 공용)
+//   규칙·저장 = core/sfx-service 한 곳(음악 저장소/sfx · 결과 WAV 는 복사) · 화면 [만들기]와 MCP music_sfx 가 같은 sfxSvc().create
+//   ⛔ 엔진 서버 코드는 이 저장소에서 고치지 않는다 · 🔴 화면에 「Powered by Stability AI」(라이선스 의무) · 영상 배치·덕킹은 다음 단계
+let _sfx = null;
+let _sfxTimer = null;
+function sfxSvc() {
+  if (_sfx) return _sfx;
+  const { SfxService } = require('./core/sfx-service');
+  const saoHome = (() => { try { return require('./core/studio-env').SAO_HOME || ''; } catch (_) { return ''; } })();
+  // 🧪 E2E 는 가짜 엔진(PM_SFX_PORT)만 — 없으면 닫힌 포트(9)를 보게 해 로이 PC 의 진짜 엔진(23766)을 시험이 건드리지 않는다
+  const testPort = process.env.PM_UI_SMOKE ? (Number(process.env.PM_SFX_PORT) > 0 ? Number(process.env.PM_SFX_PORT) : 9) : 0;
+  _sfx = new SfxService({
+    home: path.join(musicSvc().home, 'sfx'), log, gpuBusy: _musicGpuBusy,
+    enginePath: process.env.PM_UI_SMOKE ? '' : saoHome, port: testPort || undefined,
+    spawnEngine: (ps1) => _spawnPs1Hidden(ps1, '🔊 효과음 엔진'),
+  });
+  if (_sfx.activeCount()) sfxKick();
+  return _sfx;
+}
+function sfxKick() {
+  if (_sfxTimer) return;
+  const tick = async () => {
+    _sfxTimer = null;
+    let r = { active: 0 };
+    try { r = await sfxSvc().poll(); } catch (e) { log('🔊 효과음 진행 확인 실패: ' + e.message); r.active = sfxSvc().activeCount(); }
+    if (r.changed) _musicNotify();
+    if (r.active) _sfxTimer = setTimeout(tick, 3000);
+  };
+  _sfxTimer = setTimeout(tick, 1500);
+}
+ipcMain.handle('sfx-status', () => sfxSvc().status());
+ipcMain.handle('sfx-engine-start', () => sfxSvc().engineStart());
+ipcMain.handle('sfx-list', () => { const x = sfxSvc(); if (x.activeCount()) sfxKick(); return x.list(); });
+ipcMain.handle('sfx-create', async (_e, a = {}) => { const { requestKey, ...req } = a || {}; const r = await sfxSvc().create({ ...req, source: 'manual' }); sfxKick(); return r; });   // 화면 = 언제나 「직접 입력」
+ipcMain.handle('sfx-retry', async (_e, a = {}) => { const r = await sfxSvc().retry(String(a.id || ''), 'manual'); sfxKick(); return r; });
+ipcMain.handle('sfx-play', (_e, a = {}) => ({ file: sfxSvc().fileOf(String(a.id || ''), a.k).file }));
+ipcMain.handle('sfx-save', async (_e, a = {}) => {
+  const x = sfxSvc(); const s = x.get(String(a.id || '')); const f = x.fileOf(s.id, a.k);
+  const name = (String(s.title || '효과음').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 60) || '효과음') + ((s.files || []).length > 1 ? `_${(Number(a.k) || 0) + 1}` : '');
+  const out = await dialog.showSaveDialog(win, { title: '효과음 파일 저장', defaultPath: path.join(app.getPath('music'), name + '.wav'), filters: [{ name: 'WAV', extensions: ['wav'] }] });
+  if (out.canceled || !out.filePath) return { canceled: true };
+  if (path.resolve(f.file) !== path.resolve(out.filePath)) await fs.promises.copyFile(f.file, out.filePath);
+  log('🔊 효과음 저장: ' + path.basename(out.filePath));
+  return { file: out.filePath };
+});
+ipcMain.handle('sfx-folder', async () => { const dir = path.join(sfxSvc().home, 'audio'); fs.mkdirSync(dir, { recursive: true }); await shell.openPath(dir); return true; });
+ipcMain.handle('sfx-link', () => { openLink('https://stability.ai/community-license'); return true; });
 
 
 // ── 출판(POD) — MD 원고 → 내지·표지 PDF ─────────────────────────────

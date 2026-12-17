@@ -32,6 +32,16 @@ contextBridge.exposeInMainWorld('api', {
   musicPlRun: (a) => ipcRenderer.invoke('music-pl-run', a),
   musicPlStop: (a) => ipcRenderer.invoke('music-pl-stop', a),
   musicPlImport: () => ipcRenderer.invoke('music-pl-import'),
+  // 🔊 효과음(v1.0.88 · core/sfx-service — 공용 Stable Audio Open)
+  sfxStatus: () => ipcRenderer.invoke('sfx-status'),
+  sfxEngineStart: () => ipcRenderer.invoke('sfx-engine-start'),
+  sfxList: () => ipcRenderer.invoke('sfx-list'),
+  sfxCreate: (a) => ipcRenderer.invoke('sfx-create', a),
+  sfxRetry: (a) => ipcRenderer.invoke('sfx-retry', a),
+  sfxPlay: (a) => ipcRenderer.invoke('sfx-play', a),
+  sfxSave: (a) => ipcRenderer.invoke('sfx-save', a),
+  sfxFolder: () => ipcRenderer.invoke('sfx-folder'),
+  sfxLink: () => ipcRenderer.invoke('sfx-link'),
   onMusicChanged: (cb) => { const h = () => cb(); ipcRenderer.on('music-changed', h); return () => ipcRenderer.removeListener('music-changed', h); },
   isSmoke: !!(typeof process !== 'undefined' && process.env && process.env.PM_UI_SMOKE),   // 🧪 E2E 실행 여부(TTS 없는 재생 멈춤 규칙을 기본 끄는 데 쓴다 — 켤 땐 localStorage pm.stopNoTts=1)
   isLab: !!(typeof process !== 'undefined' && process.env && process.env.PM_LAB),   // 🧪 Priming Lab(복제본) — 헤더 이름 표시

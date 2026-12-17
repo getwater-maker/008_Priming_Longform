@@ -3,10 +3,12 @@
 //   🔴 라이선스(ACE Music v1 Flash Community License §3): 이 화면에 「ACE Music」 링크(https://acemusic.ai)를 늘 보인다.
 //   🤖 v1.0.84(3단계): 공식 Claude·Codex 앱이 MCP 로 보낸 요청 = 제작 요청 칸(draft.from)·진행 칸(새 곡을 고름)·음악함·기록 줄에 출처와 함께 보인다
 //      · [🤖 AI 연결 설정] = MusicAiConnect.jsx · 출처 낱말은 main(core/music-service SOURCE_LABEL)이 준 sourceLabel 만 쓴다
+//   🔊 v1.0.88: [곡][플리][효과음] — 효과음 = SfxView.jsx(공용 Stable Audio Open · 「Powered by Stability AI」) · 효과음 화면에선 ACE 엔진 칸을 숨긴다
 import React, { useEffect, useRef, useState } from 'react';
 import MP from '../../core/music-phase.js';
 import PlaylistView from './PlaylistView.jsx';
 import MusicAiConnect from './MusicAiConnect.jsx';
+import SfxView, { SfxAttribution } from './SfxView.jsx';
 import './music.css';
 
 const api = window.api;
@@ -33,7 +35,7 @@ export default function MusicView() {
   const draftRev = useRef(null);                // AI 가 제작 요청 칸을 바꾼 표지(main list().draftRev)
   const [aiOpen, setAiOpen] = useState(false);
   // [곡] [플리] — 고른 쪽을 기억한다(v1.0.83 · P1)
-  const [sub, setSub] = useState(() => { try { return localStorage.getItem('pm-music-sub') === 'pl' ? 'pl' : 'song'; } catch { return 'song'; } });
+  const [sub, setSub] = useState(() => { try { const v = localStorage.getItem('pm-music-sub'); return v === 'pl' || v === 'sfx' ? v : 'song'; } catch { return 'song'; } });
   const pickSub = (v) => { setSub(v); try { localStorage.setItem('pm-music-sub', v); } catch (_) {} };
 
   async function refresh() {
@@ -103,7 +105,9 @@ export default function MusicView() {
       <span className="mu-seg mu-sub" role="tablist" aria-label="음악 작업">
         <button type="button" role="tab" aria-selected={sub === 'song'} className={sub === 'song' ? 'on' : 'ghost'} onClick={() => pickSub('song')} data-testid="music-sub-song">곡</button>
         <button type="button" role="tab" aria-selected={sub === 'pl'} className={sub === 'pl' ? 'on' : 'ghost'} onClick={() => pickSub('pl')} data-testid="music-sub-pl">플리</button>
+        <button type="button" role="tab" aria-selected={sub === 'sfx'} className={sub === 'sfx' ? 'on' : 'ghost'} onClick={() => pickSub('sfx')} data-testid="music-sub-sfx" title="효과음(문 소리·북소리 같은 짧은 소리) — 이 PC 의 Stable Audio Open">효과음</button>
       </span>
+      {sub !== 'sfx' && <>
       <label className="mu-where">생성 위치
         <select value="local" onChange={() => {}} data-testid="music-target">
           <option value="local">이 PC</option>
@@ -115,9 +119,10 @@ export default function MusicView() {
       {(state === 'ready' || state === 'cold') && <button className="ghost" disabled={busy || songs.some(MP.isActive)} title="엔진을 끄고 그래픽 메모리를 비웁니다 — 영상 제작(음성·그림) 전에 누르세요" onClick={() => act(async () => { await api.musicEngineStop(); await refresh(); })} data-testid="music-engine-stop">■ 엔진 끄기</button>}
       <button className="ghost" disabled={busy} title={cfg && cfg.enginePath ? 'ACE Music 폴더: ' + cfg.enginePath : 'ACE Music 폴더(start.ps1 이 있는 곳) 고르기'} onClick={() => act(async () => setCfg(await api.musicPickEngine()))}>📁 엔진 폴더</button>
       <button className="ghost" disabled={busy} title="만든 곡 파일(MP3·WAV)이 있는 폴더" onClick={() => act(() => api.musicFolder())}>📂 음악함 폴더</button>
+      </>}
       <button className="ghost" title="공식 Codex·Claude 앱에서 대화로 곡을 요청하게 연결하는 방법(복사용 설정 · 연결 확인)" onClick={() => setAiOpen(true)} data-testid="music-ai-open">🤖 AI 연결 설정</button>
-      <span className="mu-gpu" title="이 PC 의 그래픽카드(12GB)를 음성·그림과 나눠 씁니다. 음성·그림을 만드는 동안에는 음악 요청을 받지 않고, 음악을 만드는 동안에는 음성·제작이 멈춥니다. 엔진이 켜져 있으면 쉬는 동안에도 그래픽 메모리를 차지하니 영상 제작 전에는 [엔진 끄기]를 누르세요.">⚠ 그래픽카드를 음성·그림과 같이 씁니다</span>
-      <span className="mu-ace">음악 생성: <AceMusicLink /></span>
+      {sub !== 'sfx' && <span className="mu-gpu" title="이 PC 의 그래픽카드(12GB)를 음성·그림과 나눠 씁니다. 음성·그림을 만드는 동안에는 음악 요청을 받지 않고, 음악을 만드는 동안에는 음성·제작이 멈춥니다. 엔진이 켜져 있으면 쉬는 동안에도 그래픽 메모리를 차지하니 영상 제작 전에는 [엔진 끄기]를 누르세요.">⚠ 그래픽카드를 음성·그림과 같이 씁니다</span>}
+      {sub !== 'sfx' && <span className="mu-ace">음악 생성: <AceMusicLink /></span>}
     </div>
   );
 
@@ -210,9 +215,10 @@ export default function MusicView() {
       {msg && <p className="mu-msg" role="status">{msg}</p>}
       {sub === 'pl'
         ? <PlaylistView engineState={state} busy={busy} act={act} setMsg={setMsg} play={play} audio={audio} openAi={() => setAiOpen(true)} />
+        : sub === 'sfx' ? <SfxView busy={busy} act={act} setMsg={setMsg} />
         : <div className="mu-cols">{left}{mid}{right}</div>}
       <footer className="mu-log" data-testid="music-log">
-        <span className="mu-ace-small">음악 생성 모델: <AceMusicLink>ACE Music</AceMusicLink> V1 Flash (ACE Music v1 Flash Community License · <a href="#" onClick={(e) => { e.preventDefault(); api.musicLink('license'); }}>라이선스</a>)</span>
+        <span className="mu-ace-small">음악 생성 모델: <AceMusicLink>ACE Music</AceMusicLink> V1 Flash (ACE Music v1 Flash Community License · <a href="#" onClick={(e) => { e.preventDefault(); api.musicLink('license'); }}>라이선스</a>) · 효과음: Stable Audio Open 1.0 — <SfxAttribution /></span>
         <span className="mu-log-h">기록</span>
         {logs.length ? logs.map((l, i) => <span key={i}>{kst(l.at)} {l.text}</span>) : <span>아직 기록이 없습니다.</span>}
       </footer>

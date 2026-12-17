@@ -10,6 +10,7 @@
  *   통로 = core/mcp-bridge 의 'music' 종류(롱폼 도구와 따로 — 나중에 회원판에 음악 도구만 실을 수 있게).
  *   ⛔ 롱폼 만들기·업로드·설정 바꾸기 도구를 여기에 두지 않는다 · ⛔ 대화 전문을 앱에 보내지 않는다(요청 칸 값만).
  *   ⛔ 긴 생성 동안 연결을 붙잡지 않는다 — music_create 는 곧바로 jobId 를 돌려주고 music_job 으로 나중에 본다.
+ *   🔊 효과음(v1.0.88) = music_sfx(영어 지시문 · 0.5~47초 · 변형 1~4) → 앱 core/sfx-service.create(화면과 같은 길) · jobId 는 sfx… · 조회는 같은 music_job · 엔진 = 이 PC 공용 Stable Audio Open(포트 23766).
  *   🎵 플리(v1.0.85) = music_playlist_form(양식·규칙 읽기) · music_playlist_plan(곡 목록 보내기 — 앱이 검사 · 출처 · 되돌리기) — ⛔ 플리 곡 생성(plRun)은 넣지 않는다(사람이 앱에서 누른다).
  *   출처: 실행 인자 `--client claude|codex`(설정 예시에 넣는다) > initialize 의 clientInfo.name.
  *   MCP 프로토콜(JSON-RPC 2.0 · 줄 단위)은 npm SDK 없이 직접 짠다 · ⛔ stdout 에는 JSON-RPC 만.
@@ -68,13 +69,31 @@ const TOOLS = [
     write: true,
   },
   {
+    name: 'music_sfx',
+    description: '효과음 하나(변형 1~4개)를 만들어 달라고 요청한다(이 PC 의 공용 효과음 엔진 Stable Audio Open 1.0 · 무료 로컬 생성 · 배경음악이 아니라 문 닫는 소리·북소리·발소리 같은 짧은 소리). 사용자가 요청했을 때만 부른다. 🔴 prompt 는 영어만 받는다 — 사용자가 한국어로 말하면 Claude 가 영어 효과음 설명으로 바꿔 보낸다(무엇이·몇 번·어떤 공간에서, 예: "a single hit on a large traditional korean drum, one strike, room reverb", "realistic foley recording" · 음악·노래·말소리는 잘 안 나온다). 길이 0.5~47초. 곧바로 jobId(sfx 로 시작)를 돌려주고 생성은 앱이 이어서 한다 — 엔진이 꺼져 있으면 앱이 켠다. 1개에 약 30초(모델을 처음 올리면 +10~50초) — 진행은 music_job 으로 몇 십 초 간격으로 본다. requestKey 는 요청마다 새 고유값, 통신 재시도는 같은 값(같은 키 = 새로 만들지 않음 · 그 요청이 실패했으면 다시 시도). 「그래픽 메모리가 모자랍니다」로 실패하면(음악 생성과 메모리를 나눠 쓴다) 사용자에게 그대로 알리고, 원하면 잠시 뒤 같은 requestKey 로 다시 보낸다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        requestKey: str('중복 방지 키 — 영문·숫자·. _ : - 6~80자(예: 2026-12-17-door-creak-01)'),
+        prompt: str('영어 효과음 설명(500자 안 · 한국어 금지)'),
+        seconds: { type: 'number', minimum: 0.5, maximum: 47, description: '길이(초) 0.5~47' },
+        variants: { type: 'integer', minimum: 1, maximum: 4, description: '변형 개수 1~4(시드를 하나씩 올려 여러 개 — 고를 때 · 기본 1)' },
+        seed: { type: 'integer', minimum: 0, maximum: 2147483647, description: '시드(비우면 무작위)' },
+        name: str('목록·파일에 보일 짧은 이름(한국어 가능 · 40자 안 · 예: 북_한번)'),
+      },
+      required: ['requestKey', 'prompt', 'seconds'],
+      additionalProperties: false,
+    },
+    write: true,
+  },
+  {
     name: 'music_job',
-    description: 'music_create 가 돌려준 jobId 의 지금 상태: 단계(엔진 시작 중·대기·생성 중·받는 중·완료·중지됨·실패), 지금까지 만든 소리 길이, 완성 파일 경로(MP3)와 길이, 실패 까닭. 읽기만 한다.',
-    inputSchema: { type: 'object', properties: { jobId: str('music_create 가 돌려준 jobId') }, required: ['jobId'], additionalProperties: false },
+    description: 'music_create 나 music_sfx 가 돌려준 jobId 의 지금 상태: 단계(엔진 시작 중·대기·생성 중·받는 중·완료·중지됨·실패), 지금까지 만든 소리 길이, 완성 파일 경로(곡 MP3 · 효과음 WAV 변형마다)와 길이·시드, 실패 까닭. 읽기만 한다.',
+    inputSchema: { type: 'object', properties: { jobId: str('music_create · music_sfx 가 돌려준 jobId') }, required: ['jobId'], additionalProperties: false },
   },
   {
     name: 'music_list',
-    description: '음악함의 곡 목록(최근 순): 제목·단계·길이·출처(Claude·Codex·직접 입력)·요청 시각·파일 경로, 그리고 최근 기록 줄. 읽기만 한다.',
+    description: '음악함의 곡 목록과 효과음 목록(sfx · 최근 순): 제목·단계·길이·출처(Claude·Codex·직접 입력)·요청 시각·파일 경로, 그리고 최근 기록 줄. 읽기만 한다.',
     inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100, description: '최대 몇 곡(기본 20)' } }, additionalProperties: false },
   },
   {
@@ -116,10 +135,10 @@ const TOOLS = [
     write: true,
   },
 ];
-const METHOD = { music_status: 'status', music_project: 'project', music_create: 'create', music_job: 'job', music_list: 'list', music_stop: 'stop', music_playlist_form: 'playlistForm', music_playlist_plan: 'playlistPlan' };
+const METHOD = { music_status: 'status', music_project: 'project', music_create: 'create', music_sfx: 'sfx', music_job: 'job', music_list: 'list', music_stop: 'stop', music_playlist_form: 'playlistForm', music_playlist_plan: 'playlistPlan' };
 
 async function viaApp(method, params) {
-  const r = await BR.call(method, { ...(params || {}), client: clientName() }, { kind: 'music', timeoutMs: method === 'create' ? 45000 : 20000 });
+  const r = await BR.call(method, { ...(params || {}), client: clientName() }, { kind: 'music', timeoutMs: method === 'create' || method === 'sfx' ? 45000 : 20000 });
   if (r && r.off) return { running: false, summary: OFF_MSG };
   if (!r || !r.ok) throw new Error((r && r.error) || '앱이 답하지 못했습니다');
   return r.result;
@@ -145,7 +164,7 @@ async function handle(msg) {
         protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: SERVER_NAME, title: '프라이밍 롱폼 음악', version: appVersion() },
-        instructions: '프라이밍 롱폼 🎵 음악 도구입니다. 대화는 이 앱에서 하고, 곡 생성은 사용자의 PC 에 있는 ACE Music(로컬 · 무료)이 합니다 — 유료 음악 API 는 쓰지 않습니다. 순서: music_status 로 엔진이 「준비됨」인지 본다 → (필요하면 music_project 로 영상 제목·길이를 본다) → 사용자가 원하는 곡을 music_create 로 요청(requestKey 는 요청마다 새 고유값 · 재시도는 같은 값) → music_job 으로 진행을 본다(긴 생성 동안 기다리며 붙잡지 말고 간격을 두고 조회). 완성 곡은 앱의 🎵 음악 탭에 출처와 함께 보이고 거기서 재생·저장한다. 플리 곡 목록을 부탁받으면 music_playlist_form 으로 양식·규칙을 읽고 규칙대로 쓴 목록을 music_playlist_plan 으로 보낸다 — 플리 곡은 만들지 않는다(사용자가 앱에서 버튼으로 만든다). 사용자가 요청하지 않은 생성·재생성은 하지 않는다. 실존 가수 목소리 흉내·남의 곡 베끼기·커버는 하지 않는다. 만든 곡으로 다른 AI 모델을 학습시키지 않는다. 시각은 KST 입니다.',
+        instructions: '프라이밍 롱폼 🎵 음악 도구입니다. 대화는 이 앱에서 하고, 곡 생성은 사용자의 PC 에 있는 ACE Music(로컬 · 무료)이 합니다 — 유료 음악 API 는 쓰지 않습니다. 순서: music_status 로 엔진이 「준비됨」인지 본다 → (필요하면 music_project 로 영상 제목·길이를 본다) → 사용자가 원하는 곡을 music_create 로 요청(requestKey 는 요청마다 새 고유값 · 재시도는 같은 값) → music_job 으로 진행을 본다(긴 생성 동안 기다리며 붙잡지 말고 간격을 두고 조회). 완성 곡은 앱의 🎵 음악 탭에 출처와 함께 보이고 거기서 재생·저장한다. 플리 곡 목록을 부탁받으면 music_playlist_form 으로 양식·규칙을 읽고 규칙대로 쓴 목록을 music_playlist_plan 으로 보낸다 — 플리 곡은 만들지 않는다(사용자가 앱에서 버튼으로 만든다). 효과음(문 소리·북소리 같은 짧은 소리)은 music_sfx 로 — 이 PC 의 Stable Audio Open 이 만들고, 설명은 영어로 바꿔 보낸다(한국어 요청이면 Claude 가 번역) · 결과는 🎵 음악 탭 [효과음]에 보인다(Powered by Stability AI). 사용자가 요청하지 않은 생성·재생성은 하지 않는다. 실존 가수 목소리 흉내·남의 곡 베끼기·커버는 하지 않는다. 만든 곡으로 다른 AI 모델을 학습시키지 않는다. 시각은 KST 입니다.',
       });
     }
     case 'ping': return isNote ? undefined : reply(id, {});

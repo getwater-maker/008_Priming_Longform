@@ -74,6 +74,7 @@ export default function AccountPage({ points, licKind, refreshPoints, onClose, o
           <h3 className="acct-h">앱 정보 · 크레딧</h3>
           <section className="acct-card acct-about" data-testid="acct-about">
             <div className="meta">🎵 음악 탭의 음악 생성: <a href="https://acemusic.ai" data-testid="acct-ace-music" onClick={(e) => { e.preventDefault(); api.musicLink(); }}>ACE Music</a> V1 Flash (ACE Music v1 Flash Community License · <a href="#" onClick={(e) => { e.preventDefault(); api.musicLink('license'); }}>라이선스</a>)</div>
+            <div className="meta">🔊 음악 탭의 효과음 생성: Stable Audio Open 1.0 (Stability AI Community License) — <a href="https://stability.ai/community-license" data-testid="acct-stability" onClick={(e) => { e.preventDefault(); api.sfxLink(); }}>Powered by Stability AI</a></div>
           </section>
         </>)}
       </div>

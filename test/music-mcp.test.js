@@ -158,7 +158,7 @@ function fakeFetch() {
   const init = await R.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '0.9' } });
   ok(init.result.serverInfo.name === 'priming-music' && /ACE Music/.test(init.result.instructions) && /requestKey/.test(init.result.instructions), 'initialize = priming-music · 안내에 ACE Music·requestKey');
   const tools = (await R.rpc('tools/list', {})).result.tools;
-  ok(tools.map((t) => t.name).join(',') === 'music_status,music_project,music_create,music_job,music_list,music_stop,music_playlist_form,music_playlist_plan', '도구 8개: ' + tools.map((t) => t.name).join(','));
+  ok(tools.map((t) => t.name).join(',') === 'music_status,music_project,music_create,music_sfx,music_job,music_list,music_stop,music_playlist_form,music_playlist_plan', '도구 9개(🔊 music_sfx 포함): ' + tools.map((t) => t.name).join(','));
   {
     const pf = tools.find((t) => t.name === 'music_playlist_form'), pp = tools.find((t) => t.name === 'music_playlist_plan');
     ok(pf.annotations.readOnlyHint && !pp.annotations.readOnlyHint && ['id', 'requestKey', 'tracks'].every((k) => pp.inputSchema.required.includes(k)) && pp.inputSchema.properties.tracks.maxItems === 30, '플리: 양식 = 읽기 · 보내기 = id·requestKey·tracks 필수(30곡까지)');
@@ -186,7 +186,7 @@ function fakeFetch() {
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   const tbl = (main.match(/const MUSIC_MCP_METHODS = \{([\s\S]*?)\n\};/) || [])[1] || '';
   const names = [...tbl.matchAll(/^\s{2}(\w+): /gm)].map((m) => m[1]);
-  ok(names.join(',') === 'hello,status,project,create,job,list,stop,playlistForm,playlistPlan', '음악 통로 표 = 9개(⛔ 롱폼 만들기·업로드·설정 · 플리 곡 생성): ' + names.join(','));
+  ok(names.join(',') === 'hello,status,project,create,job,list,sfx,stop,playlistForm,playlistPlan', '음악 통로 표 = 10개(🔊 sfx)(⛔ 롱폼 만들기·업로드·설정 · 플리 곡 생성): ' + names.join(','));
   ok(/create: async[\s\S]*?musicSvc\(\)\.create\(args\)/.test(tbl) && (main.match(/musicSvc\(\)\.create\(/g) || []).length === 2, '만들기는 화면과 같은 musicSvc().create 한 곳(두 곳에서만 부른다)');
   ok(/ipcMain\.handle\('music-create'[^\n]*source: 'manual'/.test(main), '화면 [생성] = 언제나 직접 입력(화면이 출처를 정하지 않는다)');
   ok(/_musicMcpStart[\s\S]{0,200}HEADLESS[\s\S]{0,120}PM_MUSIC_MCP_PIPE/.test(main), '무인 실행·시험(통로 미지정)에선 열지 않는다');

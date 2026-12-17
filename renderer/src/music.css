@@ -101,3 +101,8 @@
 .mai-bh button { padding: 2px 8px; font-size: var(--fs-sm); }
 .mai pre { margin: 0; padding: 8px; font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .mai-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+
+/* 🔊 효과음(v1.0.88) */
+.sfx-var { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); }
+.sfx-var > span { font-size: var(--fs-sm); color: var(--base); min-width: 90px; }
+.sfx-var audio { flex-basis: 100%; margin: 4px 0; }
