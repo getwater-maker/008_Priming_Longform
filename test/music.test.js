@@ -122,6 +122,48 @@ function fakeEngine({ port = 23765, on = true } = {}) {
   ok(svc2.list().songs.length === 2 && svc2.draftGet().title === '쓰던 요청', '다시 열면 곡·요청 칸 그대로');
   ok(svc.settings().target === 'local', '생성 위치 = 이 PC(메인 PC 는 다음 단계)');
 
+  console.log('\n[4b] [엔진 켜기] = ACE Music 데스크톱 앱 > start.ps1 (v1.0.91)');
+  const { aceDesktopExe } = require('../core/music-service');
+  ok(aceDesktopExe({ LOCALAPPDATA: 'C:\\U\\AppData\\Local' }) === path.join('C:\\U\\AppData\\Local', 'ACE Music', 'acemusic-desktop.exe'), '앱 경로 = LOCALAPPDATA\\ACE Music\\acemusic-desktop.exe');
+  ok(aceDesktopExe({}) === '', 'LOCALAPPDATA 가 없으면 앱 없음');
+  const EH = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-ace-'));
+  const ps1Dir = path.join(EH, 'flash'); fs.mkdirSync(ps1Dir); fs.writeFileSync(path.join(ps1Dir, 'start.ps1'), '#');
+  const exe = path.join(EH, 'ACE Music', 'acemusic-desktop.exe');
+  const E3 = fakeEngine({ on: false });
+  const calls = [];
+  const mk = (o) => new MusicService({ home: path.join(EH, 'lib' + calls.length + Math.random()), fetchImpl: E3.fetch, defaultEnginePath: ps1Dir,
+    spawnEngine: (p) => calls.push(['ps1', p]), spawnDesktop: (p) => calls.push(['desktop', p]), ...o });
+  // 앱이 없으면(판매판·시험) 지금처럼 start.ps1
+  let sv = mk({ desktopExe: exe });
+  ok(sv.settings().launcher === 'ps1' && sv.settings().canStart && !sv.settings().hasDesktop, '앱 파일이 없으면 launcher = ps1');
+  await sv.engineStart();
+  ok(calls.length === 1 && calls[0][0] === 'ps1' && calls[0][1] === path.join(ps1Dir, 'start.ps1'), '앱이 없으면 start.ps1 을 켠다');
+  // 앱이 있으면 앱
+  fs.mkdirSync(path.dirname(exe)); fs.writeFileSync(exe, 'MZ');
+  sv = mk({ desktopExe: exe });
+  ok(sv.settings().launcher === 'desktop' && sv.settings().desktopExe === exe, '앱 파일이 있으면 launcher = desktop');
+  const r = await sv.engineStart();
+  ok(calls.length === 2 && calls[1][0] === 'desktop' && calls[1][1] === exe && r.state === 'starting', '앱이 있으면 데스크톱 앱을 켠다(start.ps1 은 안 켠다)');
+  // 이미 켜져 있으면(앱이 띄운 23765) 새로 띄우지 않는다
+  E3.on = true;
+  const r2 = await sv.engineStart();
+  ok(calls.length === 2 && r2.state === 'ready', '엔진이 이미 켜져 있으면 아무것도 띄우지 않는다');
+  // 앱을 띄울 길이 없는 실행(시험 main = desktopExe '') → start.ps1 그대로
+  E3.on = false;
+  sv = mk({ desktopExe: '' });
+  ok(sv.settings().launcher === 'ps1', 'desktopExe 를 주지 않으면(시험) start.ps1 길 그대로');
+  sv = mk({ desktopExe: exe, spawnDesktop: undefined });
+  ok(sv.settings().launcher === 'ps1', '앱을 띄울 함수가 없으면 start.ps1 길');
+  // 둘 다 없으면 켤 수 없다(사람 말)
+  sv = mk({ desktopExe: '', defaultEnginePath: path.join(EH, 'none') });
+  let e4 = ''; try { await sv.engineStart(); } catch (e) { e4 = e.message; }
+  ok(!sv.settings().canStart && /start\.ps1 을 찾지 못했습니다/.test(e4), '앱도 start.ps1 도 없으면 켜지 않고 알린다');
+  // 정적: main 은 시험(PM_MUSIC_HOME·PM_UI_SMOKE)이면 앱 경로를 넘기지 않는다 · 사용자 이름을 박지 않는다
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  ok(/desktopExe: process\.env\.PM_MUSIC_HOME \|\| process\.env\.PM_UI_SMOKE \? '' : require\('\.\/core\/music-service'\)\.aceDesktopExe\(\)/.test(mainSrc), 'main: 시험이면 앱 경로 없음 · 경로는 aceDesktopExe 한 곳');
+  ok(!/Pink-Desktop|AppData\\\\Local\\\\ACE Music/i.test(mainSrc + fs.readFileSync(path.join(ROOT, 'core/music-service.js'), 'utf8')), '사용자 경로를 코드에 박지 않는다');
+  fs.rmSync(EH, { recursive: true, force: true });
+
   console.log('\n[5] 진행 단계 이름');
   ok(MP.phaseOf({ phase: 'engine', status: 'queued' }, 'warming') === 'engine', '엔진이 모델을 올리는 중 = 엔진 시작 중');
   ok(MP.phaseOf({ phase: 'download', status: 'complete' }, 'ready') === 'download', '받는 중');

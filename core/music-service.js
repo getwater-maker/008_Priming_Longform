@@ -9,6 +9,9 @@
  *   쓰는 것: GET /api/identity · /api/info · POST /api/sessions · GET /api/sessions/{id}/events?since=N
  *            · GET /api/sessions/{id}/mp3|wav · POST /api/sessions/{id}/stop · POST /api/sessions/{id}/song(제목) · POST /api/shutdown
  *   ⛔ 커버(score·SheetSage2 = CC BY-NC 비상업)는 부르지 않는다.
+ * - [엔진 켜기](v1.0.91 · 2026-12-21): 공식 ACE Music 데스크톱 앱(%LOCALAPPDATA%\ACE Music\acemusic-desktop.exe)이 있으면 그것을,
+ *   없으면 엔진 폴더의 start.ps1 을 켠다 — 고르기는 settings().launcher 한 곳(경로 = aceDesktopExe · 사용자 이름을 박지 않는다).
+ *   [엔진 끄기](/api/shutdown)는 누가 켰든 그 서비스를 끈다(데스크톱 앱이 켠 엔진도 — 영상 제작 전에 그래픽 메모리를 비우려는 단추).
  * - 진행은 엔진이 준 사실만(상태 · 단계 이름 · 지금까지 만든 소리 길이) — ⛔ % 를 지어내지 않는다.
  * - 음악함 = 이 앱이 요청한 곡만(엔진 라이브러리 전체를 보이지 않는다 — 다른 도구가 만든 곡이 섞인다).
  * - 🎵 플리(v1.0.83 · P1 · 설계 docs/설계_플리영상_2026-12-13.md): playlists/<id>/playlist.json — 곡 순서·곡 칸만 가진다.
@@ -37,6 +40,12 @@ const AUDIO_EXT = ['mp3', 'wav', 'flac'];
 const SOURCE_LABEL = { claude: 'Claude', codex: 'Codex', manual: '직접 입력', other: '다른 AI' };
 const KEY_RE = /^[A-Za-z0-9._:-]{6,80}$/;
 const SAME_CONTENT_MS = 120000;                         // 같은 출처·같은 내용이 이 안에 다시 오면 같은 곡(대화 앱의 재시도)
+
+/** 공식 ACE Music 데스크톱 앱(사용자별 NSIS 설치) 경로 — LOCALAPPDATA 가 없으면 ''(순수 · test:music) */
+function aceDesktopExe(env = process.env) {
+  const base = env && env.LOCALAPPDATA;
+  return base ? path.join(base, 'ACE Music', 'acemusic-desktop.exe') : '';
+}
 
 /** 보낸 프로그램 이름 → 출처(순수 · test:music) — 모르는 이름은 other */
 function normSource(src) {
@@ -96,12 +105,14 @@ function engineState(info) {
 }
 
 class MusicService {
-  constructor({ home, fetchImpl, log, gpuBusy, spawnEngine, defaultEnginePath, ports } = {}) {
+  constructor({ home, fetchImpl, log, gpuBusy, spawnEngine, spawnDesktop, desktopExe, defaultEnginePath, ports } = {}) {
     this.home = home || process.env.PM_MUSIC_HOME || path.join(os.homedir(), '.priming-maker', 'music');
     this.fetch = fetchImpl || ((...a) => fetch(...a));
     this.log = log || (() => {});
     this.gpuBusy = gpuBusy || (() => null);
     this.spawnEngine = spawnEngine || null;
+    this.spawnDesktop = spawnDesktop || null;
+    this.desktopExe = desktopExe || '';      // 🧪 시험·판매판(앱 없음)은 '' 또는 없는 경로 → start.ps1 길 그대로
     this.defaultEnginePath = defaultEnginePath || '';
     this.ports = Array.isArray(ports) && ports.length === 2 ? ports.map(Number) : [PORT_FIRST, PORT_LAST];   // 🧪 E2E 가짜 엔진만 바꾼다
     this.base = '';                 // 찾은 엔진 주소(포트가 옮겨 갈 수 있다)
@@ -129,7 +140,11 @@ class MusicService {
   settings() {
     const s = readJson(this.file('settings.json'), {});
     const enginePath = s.enginePath || this.defaultEnginePath || '';
-    return { target: 'local', enginePath, hasStart: !!(enginePath && fs.existsSync(path.join(enginePath, 'start.ps1'))) };
+    const hasStart = !!(enginePath && fs.existsSync(path.join(enginePath, 'start.ps1')));
+    const hasDesktop = !!(this.desktopExe && this.spawnDesktop && fs.existsSync(this.desktopExe));
+    // [엔진 켜기]가 켤 것 — 데스크톱 앱 > start.ps1 (판정 한 곳)
+    const launcher = hasDesktop ? 'desktop' : hasStart ? 'ps1' : '';
+    return { target: 'local', enginePath, hasStart, hasDesktop, desktopExe: hasDesktop ? this.desktopExe : '', launcher, canStart: !!launcher };
   }
   saveSettings(a = {}) {
     const s = readJson(this.file('settings.json'), {});
@@ -181,6 +196,13 @@ class MusicService {
     const st = await this.status();
     if (st.state !== 'off') return st;
     const s = this.settings();
+    if (s.launcher === 'desktop') {
+      this.spawnDesktop(s.desktopExe);
+      this.starting = Date.now();
+      this.note('엔진 켜기(ACE Music 앱)');
+      this.persist();
+      return { ...st, state: 'starting' };
+    }
     if (!s.hasStart) throw new Error('ACE Music 폴더에서 start.ps1 을 찾지 못했습니다' + (s.enginePath ? ': ' + s.enginePath : ' — 음악 탭 「엔진 폴더」를 지정하세요.'));
     if (!this.spawnEngine) throw new Error('이 실행에서는 엔진을 켤 수 없습니다.');
     this.spawnEngine(path.join(s.enginePath, 'start.ps1'));
@@ -658,4 +680,4 @@ class MusicService {
 }
 async function _errText(r) { try { const t = await r.text(); return t ? ': ' + t.slice(0, 200) : ''; } catch { return ''; } }
 
-module.exports = { MusicService, normRequest, normSource, engineState, ACTIVE, KIND, SOURCE_LABEL, PORT_FIRST, PORT_LAST, PL_TRIES };
+module.exports = { MusicService, aceDesktopExe, normRequest, normSource, engineState, ACTIVE, KIND, SOURCE_LABEL, PORT_FIRST, PORT_LAST, PL_TRIES };

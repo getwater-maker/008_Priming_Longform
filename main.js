@@ -13467,6 +13467,13 @@ function _spawnPs1Hidden(ps1, what) {   // 엔진 start.ps1 을 숨긴 창으로
   ch.on('error', (e) => log(`${what} 켜기 실패: ` + e.message));
   ch.unref();
 }
+function _spawnAceDesktop(exe) {   // 🎵 공식 ACE Music 데스크톱 앱(v0.3.2~) — 이미 도는 서비스가 있으면 붙고, 없으면 자기 서비스를 켠다(v1.0.91)
+  if (process.env.PM_UI_SMOKE) throw new Error('시험 실행에서는 엔진을 켜지 않습니다');
+  const { spawn } = require('child_process');
+  const ch = spawn(exe, [], { cwd: path.dirname(exe), detached: true, stdio: 'ignore' });
+  ch.on('error', (e) => log('🎵 ACE Music 앱 켜기 실패: ' + e.message));
+  ch.unref();
+}
 function _musicGpuBusy() {
   if (S.voiceDesignActive) return '보이스디자인';
   if (_lanePending.localGpu > 0 || _lanePending.tts > 0) return '음성·그림 만들기';
@@ -13483,6 +13490,9 @@ function musicSvc() {
     ports: process.env.PM_UI_SMOKE && Number(process.env.PM_MUSIC_PORT) > 0 ? [Number(process.env.PM_MUSIC_PORT), Number(process.env.PM_MUSIC_PORT)] : undefined,
     gpuBusy: _musicGpuBusy,
     spawnEngine: (ps1) => { _spawnPs1Hidden(ps1, '🎵 음악 엔진'); log('🎵 음악 엔진 켜는 중 — 모델을 올리는 데 몇 분 걸립니다'); },
+    // 🎵 [엔진 켜기]는 공식 ACE Music 데스크톱 앱이 있으면 그것을(경로 = LOCALAPPDATA 기준 · 없으면 start.ps1 · v1.0.91) — 🧪 시험은 빼고
+    desktopExe: process.env.PM_MUSIC_HOME || process.env.PM_UI_SMOKE ? '' : require('./core/music-service').aceDesktopExe(),
+    spawnDesktop: (exe) => { _spawnAceDesktop(exe); log('🎵 ACE Music 앱 켜는 중 — 모델을 올리는 데 몇 분 걸립니다(앱 창이 뜹니다)'); },
   });
   if (_music.activeCount() || _music.runningPl()) musicKick();   // 지난번에 만들던 곡·플리 줄 — 이어서
   return _music;
