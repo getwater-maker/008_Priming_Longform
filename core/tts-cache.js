@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { touch } = require('./cache-prune');   // 🧹 마지막으로 쓴 시각 — 7일 넘게 안 쓰면 자동 정리
 
 const DIR = path.join(os.homedir(), '.shots-maker', 'tts-cache');
 const INDEX = path.join(DIR, 'index.json');
@@ -66,6 +67,7 @@ function get(key) {
   if (!e) return null;
   const file = path.join(DIR, `${key}.${e.ext}`);
   if (!fs.existsSync(file)) return null;
+  touch(file);
   return { file, dur: e.dur, ext: e.ext };
 }
 
@@ -77,6 +79,7 @@ function put(key, srcPath, dur, ext) {
     if (!(fs.statSync(srcPath).size >= 1200)) return;
     fs.mkdirSync(DIR, { recursive: true });
     fs.copyFileSync(srcPath, path.join(DIR, `${key}.${ext}`));
+    touch(path.join(DIR, `${key}.${ext}`));   // 복사는 원본의 옛 시각을 그대로 옮긴다
     const idx = _idx();
     idx[key] = { dur, ext, ts: Date.now() };
     _saveIdx(idx);

@@ -517,6 +517,12 @@ function _mimeOf(p) {
 app.whenReady().then(() => {
   // 🎞 길이 맞춘 영상 캐시(video-fit) — 14일 넘은 것 정리(배경에서, 막지 않는다)
   setTimeout(() => { try { require('./core/video-fit').pruneCache(14); } catch (_) {} }, 6000);
+  // 🧹 그림·음성 재활용 캐시 — 7일 넘게 안 쓴 것 정리(켤 때 + 켜 둔 채면 하루 한 번 · core/cache-prune). 시험·무인 실행은 하지 않는다
+  if (!process.env.PM_UI_SMOKE && !HEADLESS) {
+    const prune = () => { require('./core/cache-prune').pruneAll({ log }).catch(() => {}); };
+    setTimeout(prune, 20000);
+    setInterval(prune, 24 * 3600 * 1000);
+  }
   // 🖥 메인 PC(음성 서버 + ComfyUI) — 아내 PC 가 음성 서버를 거쳐 ComfyUI 를 켤 예약 작업을 등록(v1.0.39 · core/comfy-remote)
   if (!process.env.PM_UI_SMOKE && !HEADLESS) setTimeout(() => {
     try { if (require('./core/ref-voice').isServerHost()) require('./core/comfy-remote').ensureWakeTask({ log }).then((r) => { if (r.ok) log('🖥 예약 작업 「Priming_ComfyUI」 등록 — 아내 PC 가 이 PC 의 ComfyUI 를 켤 수 있습니다'); }).catch(() => {}); } catch (_) {}

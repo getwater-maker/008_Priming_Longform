@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { touch } = require('./cache-prune');   // 🧹 마지막으로 쓴 시각 — 7일 넘게 안 쓰면 자동 정리
 
 const DIR = path.join(os.homedir(), '.shots-maker', 'media-cache');
 const INDEX = path.join(DIR, 'index.json');
@@ -42,6 +43,7 @@ function get(key) {
   if (!e) return null;
   const file = path.join(DIR, `${key}.${e.ext}`);
   if (!fs.existsSync(file)) return null;
+  touch(file);
   return { file, ext: e.ext };
 }
 function put(key, srcPath, ext) {
@@ -49,6 +51,7 @@ function put(key, srcPath, ext) {
     fs.mkdirSync(DIR, { recursive: true });
     const e = (ext || path.extname(srcPath).slice(1) || 'png').toLowerCase();
     fs.copyFileSync(srcPath, path.join(DIR, `${key}.${e}`));
+    touch(path.join(DIR, `${key}.${e}`));   // 복사는 원본의 옛 시각을 그대로 옮긴다
     const idx = _idx();
     idx[key] = { ext: e, ts: Date.now() };
     _saveIdx(idx);
