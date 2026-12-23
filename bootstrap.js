@@ -37,6 +37,14 @@ if (HEADLESS) {
 }
 if (HEADLESS) { try { app.disableHardwareAcceleration(); } catch (_) {} }
 
+// 💽 작업 데이터를 둘 드라이브(v1.0.95 · core/data-home) — 처음 설치한 PC 에 내장 D드라이브가 있으면 D:\PrimingData 로 · 옮기기 요청 처리 ·
+//   드라이브가 빠졌으면 켜지 않고 알린다. ⚠ 데이터 폴더(userData·로그·설정)를 만들기 **전에** 한다. 시험·판매판 미리보기(다른 홈)는 하지 않는다.
+if (!process.env.PM_UI_SMOKE && !process.env.PM_DATA_HOME) {
+  let handled = false;
+  try { handled = require('./core/data-home').boot({ app, headless: HEADLESS }); } catch (e) { process.stderr.write(`[bootstrap] 작업 데이터 위치 확인 실패: ${e && e.message}\n`); }
+  if (handled) return;
+}
+
 // media:// 커스텀 프로토콜 권한 등록 — 반드시 app 'ready' 이전에 호출해야 한다.
 //   아래 라이트 업데이터를 await 하는 동안 app 이 ready 가 되어버리므로, main.js 가 아니라 여기서
 //   (await 보다 먼저, 동기로) 등록한다. main.js 는 ready 가 아닐 때만 보조로 다시 시도한다.

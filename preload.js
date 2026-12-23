@@ -201,6 +201,9 @@ contextBridge.exposeInMainWorld('api', {
   pickDir: () => ipcRenderer.invoke('pick-dir'),
   libSearch: (args) => ipcRenderer.invoke('lib-search', args),   // 🗂 내 미디어 · 🔊 효과음 찾기
   getAppFolders: () => ipcRenderer.invoke('get-app-folders'),
+  dataHomeStatus: () => ipcRenderer.invoke('data-home-status'),
+  dataHomeMove: (args) => ipcRenderer.invoke('data-home-move', args),
+  dataHomeDropOld: () => ipcRenderer.invoke('data-home-drop-old'),
   saveAppFolders: (patch) => ipcRenderer.invoke('save-app-folders', patch),
   thumbEditOpen: () => ipcRenderer.invoke('thumb-edit-open'),
   thumbEditImage: (p) => ipcRenderer.invoke('thumb-edit-image', p),

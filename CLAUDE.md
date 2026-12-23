@@ -102,6 +102,7 @@
 
 ## 4. 폴더 · 설정 위치
 
+- 💽 **작업 데이터(`.priming-maker`·`.shots-maker`·`.flow-app`·임시 폴더)를 둘 드라이브 = `core/data-home` 한 곳**(v1.0.95 · 로이 2026-12-23) — C 하나면 사용자 폴더 그대로 · **처음 설치한 PC** 에 내장 D(NTFS·여유 20GB+)가 있으면 첫 실행 때 저절로 `D:\PrimingData` + 사용자 폴더엔 연결 폴더 · 이미 쓰던 PC 는 ⚙ 설정 → 📁 폴더에서 사람이 옮긴다(bootstrap 이 데이터 폴더를 만들기 전에 복사 → 대조 → 교체 · 실패하면 되돌림) — ⛔ 저장 경로는 지금처럼 `os.homedir()` 로만(D 경로를 코드에 쓰지 말 것) · ⛔ 구글 드라이브·외장 디스크 금지 · ⛔ 옛 폴더를 저절로 지우지 않는다 · ⛔ bootstrap 이 업데이트 전에 부르므로 이 모듈에서 다른 앱 모듈을 부르지 않는다 · 새 설치에서 저절로 되려면 **설치 파일도 v1.0.95 이상**이어야 한다(옛 설치 파일은 첫 실행 때 C 에 먼저 만든다) · `test:datahome`.
 - 📁 **채널에 저장 폴더가 없으면 결과물은 `다운로드\프라이밍 롱폼\<대본이름>\`, 완성 MP4 는 `다운로드\프라이밍 롱폼\`** — `core/default-out` 한 곳(main `defaultOutBase()` · 채널 편집 📁 폴더 탭에서 바꾼다 · v1.0.94) — ⛔ 결과물을 설치 폴더(`__dirname`) 안에 저장하지 않는다(프로그램을 다시 깔면 지워진다) · ⛔ 빈 칸에 기본 폴더를 값으로 채워 저장하지 않는다(안내 글자로만) · 시험은 임시 폴더로 · `test:defaultout`.
 - 출력: `<채널 출력폴더>/<대본이름>/` 아래 **`media-N`(그림·영상 `NN.png`·`NN.mp4`·`NN_1080.mp4`) · `tts-N`(`<문장번호>.wav/mp3`) · `subtitles-N`** + 루트 `.vrew`. 롱폼은 N=1(`shortsNum`·`shortsDirs` 이름은 옛 쇼츠 잔재 — ⛔ 바꾸지 말 것, 스냅샷·IPC 키다).
 - `~/.shots-maker/` 앱 상태(logs · tts-cache · electron userData · anti-detect) · `~/.priming-maker/` 설정(projects/*.smproj.json = **작업본, ⛔ 지우지 말 것** · comfy-*-config · *-accounts · image-rotation · youtube-auth · workspace.json) · `~/.flow-app/` TTS 채널·참조음성·스타일(`tts-presets.json`·`styles.json`·`channel-styles.json`).

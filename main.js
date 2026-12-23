@@ -515,13 +515,21 @@ function _mimeOf(p) {
 }
 
 app.whenReady().then(() => {
+  // 💽 작업 데이터 위치가 바뀌었으면(처음 설치 · 옮기기) 한 번 알린다
+  if (!process.env.PM_UI_SMOKE && !HEADLESS) setTimeout(() => {
+    try {
+      const DH = require('./core/data-home'), st = DH.readState(os.homedir());
+      if (st.last) log('⚠ 💽 작업 데이터를 옮기지 못했습니다: ' + st.last);
+      if (st.notice) { log('💽 ' + st.notice); DH.writeState(os.homedir(), { notice: null }); }
+    } catch (_) {}
+  }, 5000);
   // 📁 옛 기본 저장 자리(설치 폴더 안)의 결과물을 다운로드\프라이밍 롱폼 으로(v1.0.94 · 다시 깔면 지워지던 자리)
   if (app.isPackaged && !process.env.PM_UI_SMOKE && !HEADLESS) migrateInstallOutput().catch((e) => log('⚠ 📁 옛 결과물 옮기기 실패: ' + e.message));
   // 🎞 길이 맞춘 영상 캐시(video-fit) — 14일 넘은 것 정리(배경에서, 막지 않는다)
   setTimeout(() => { try { require('./core/video-fit').pruneCache(14); } catch (_) {} }, 6000);
   // 🧹 그림·음성 재활용 캐시 — 7일 넘게 안 쓴 것 정리(켤 때 + 켜 둔 채면 하루 한 번 · core/cache-prune). 시험·무인 실행은 하지 않는다
   if (!process.env.PM_UI_SMOKE && !HEADLESS) {
-    const prune = () => { require('./core/cache-prune').pruneAll({ log }).catch(() => {}); };
+    const prune = () => { require('./core/cache-prune').pruneAll({ log }).catch(() => {}); require('./core/data-home').pruneTmp(os.homedir()).catch(() => {}); };
     setTimeout(prune, 20000);
     setInterval(prune, 24 * 3600 * 1000);
   }
@@ -6538,6 +6546,35 @@ function migrateInstallOutput() {
     jsonFiles: () => [...list(path.join(home, 'projects')), ...list(path.join(home, 'saves')), ...['workspace.json', 'workspace.last.json'].map((n) => path.join(home, n)).filter((f) => fs.existsSync(f))],
   }).then((r) => { if (r.moved) log(`📁 프로그램 폴더 안에 있던 결과물 ${r.moved}개를 「${defaultOutBase()}」 로 옮겼습니다(작업본 ${r.rewritten}개의 경로도 고침)`); return r; });
 }
+// 💽 작업 데이터를 둘 드라이브(⚙ 설정 → 📁 폴더 · core/data-home) — 여기서는 요청만 적고 다시 켠다. 실제로 옮기는 것은 bootstrap(앱이 파일을 열기 전).
+ipcMain.handle('data-home-status', async () => {
+  const DH = require('./core/data-home'), home = os.homedir(), root = DH.currentRoot(home), st = DH.readState(home);
+  const list = process.env.PM_DATA_HOME ? [] : await DH.drives();
+  return { root, home, can: app.isPackaged && !process.env.PM_DATA_HOME, last: st.last || '', old: DH.oldFolders(home),
+    drives: list.map((d) => ({ letter: d.letter, freeGB: Math.floor(d.free / 1024 ** 3), system: d.system, ok: d.ok, why: d.why, here: root ? root[0].toUpperCase() === d.letter.toUpperCase() : d.system })) };
+});
+ipcMain.handle('data-home-move', async (_e, args = {}) => {
+  try {
+    if (!app.isPackaged || process.env.PM_UI_SMOKE || process.env.PM_DATA_HOME) return { ok: false, message: '설치한 프로그램에서만 옮길 수 있습니다' };
+    const busy = _awake.n > 0 ? '작업(음성·이미지·영상·만들기)' : gpuBusyReason();
+    if (busy) return { ok: false, message: `지금 ${busy} 진행 중입니다 — 끝난 뒤에 옮기세요` };
+    const DH = require('./core/data-home'), home = os.homedir();
+    const d = (await DH.drives()).find((x) => x.letter.toUpperCase() === String(args.letter || '').toUpperCase());
+    if (!d || !d.ok) return { ok: false, message: `그 드라이브에는 둘 수 없습니다${d ? ' — ' + d.why : ''}` };
+    const to = d.system ? null : DH.rootOn(d.letter + ':\\');
+    if (!d.system && !to) return { ok: false, message: `${d.letter}드라이브의 ${DH.FOLDER} 폴더를 다른 프로그램이나 사용자가 쓰고 있습니다` };
+    DH.writeState(home, { move: { to, at: new Date().toISOString() } });
+    log(`💽 작업 데이터 옮기기 — ${to || 'C드라이브(사용자 폴더)'} · 프로그램을 다시 켭니다`);
+    try { writeWorkspace(); } catch (_) {}
+    setTimeout(() => { try { app.relaunch(); } catch (_) {} app.exit(0); }, 700);
+    return { ok: true };
+  } catch (e) { return { ok: false, message: '옮기기를 시작하지 못했습니다: ' + e.message }; }
+});
+ipcMain.handle('data-home-drop-old', async () => {
+  if (process.env.PM_UI_SMOKE) return { ok: false, message: '시험에서는 지우지 않습니다' };
+  try { const n = await require('./core/data-home').dropOld(os.homedir()); log(`🗑 작업 데이터의 옛 폴더 ${n}개를 지웠습니다`); return { ok: true, n }; }
+  catch (e) { return { ok: false, message: '지우지 못했습니다: ' + e.message }; }
+});
 // 📁 모든 채널 공통 폴더(로이 2026-10-14 — 채널편집 「대본 PDF」·「URL 받기」를 ⚙ 설정 → 📁 폴더로 옮김).
 //   채널 값(outReader·downloadFolder)은 더 이상 읽지 않는다(파일에는 남아 있다). 비우면 윈도우 「다운로드」 폴더.
 const APP_FOLDERS_FILE = () => path.join(os.homedir(), '.priming-maker', 'app-folders.json');

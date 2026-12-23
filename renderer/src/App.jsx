@@ -807,6 +807,7 @@ export default function App() {
     return <span className="hgroup home-pts" data-testid="home-points" style={{ marginLeft: 'auto', alignSelf: 'center', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: 700 }} onClick={openCharge}
       title="내가 쓸 수 있는 포인트(크레딧) — 누르면 충전 페이지가 열리고, 돌아오면 자동으로 다시 읽습니다">잔여포인트 / {v == null ? '-' : Number(v).toLocaleString()}</span>;
   })() : null;
+  const [dataHome, setDataHome] = useState(null);   // 💽 작업 데이터 위치(⚙ 설정 → 📁 폴더)
   const [appFolders, setAppFolders] = useState({ reader: '', download: '', def: '' });   // 📁 모든 채널 공통 폴더(⚙ 설정 → 📁 폴더)
   const [settingsTab, setSettingsTab] = useState('keys');   // SETTINGS_TABS 의 id — 'keys' | 'server'(판매자) | 'yt' | 'folders' | 'account' (v0.9.92 · 옛 comfy·flow 는 SETTINGS_TAB_ALIAS)
   const [findRes, setFindRes] = useState({ active: 0, total: 0 });
@@ -4525,6 +4526,20 @@ export default function App() {
   async function saveAppFolders(patch) {
     try { setAppFolders(await api.saveAppFolders(patch)); setSettingsMsg('✅ 폴더 저장됨 — 모든 채널에 적용됩니다'); if (patch && patch.thumbs != null) loadThumbs(); }
     catch (e) { setSettingsMsg('❌ 폴더 저장 실패 — ' + (e && e.message || e)); }
+  }
+  // 💽 작업 데이터를 둘 드라이브 — 판정·옮기기는 main/bootstrap(core/data-home) · 화면은 고르기만
+  async function loadDataHome() { try { setDataHome(await api.dataHomeStatus()); } catch (_) {} }
+  async function moveDataHome(letter) {
+    const d = dataHome.drives.find((x) => x.letter === letter); if (!d) return;
+    if (!window.confirm(`작업 데이터(설정 · 채널 · 작업 저장본 · 캐시)를 ${letter}드라이브로 옮깁니다.\n\n프로그램이 꺼졌다가, 다 옮긴 뒤 저절로 다시 켜집니다. 데이터가 많으면 몇 분에서 수십 분 걸립니다.\n옛 폴더는 지우지 않고 이름만 바꿔 남겨 둡니다.\n\n지금 옮길까요?`)) return;
+    const r = await api.dataHomeMove({ letter });
+    setSettingsMsg(r.ok ? '💽 프로그램을 다시 켜며 옮깁니다…' : '⚠ ' + r.message);
+  }
+  async function dropOldData() {
+    if (!window.confirm(`옮기기 전의 옛 폴더 ${dataHome.old.length}개를 지웁니다.\n\n${dataHome.old.join('\n')}\n\n⚠ 완전히 지워지며 되돌릴 수 없습니다. 옮긴 뒤 채널과 작업이 잘 보이는지 확인하셨나요?`)) return;
+    setSettingsMsg('🗑 옛 폴더를 지우는 중…');
+    const r = await api.dataHomeDropOld();
+    setSettingsMsg(r.ok ? `✅ 옛 폴더 ${r.n}개를 지웠습니다` : '⚠ ' + r.message); loadDataHome();
   }
   async function pickAppFolder(kind) { const d = await api.pickDir(); if (d) saveAppFolders({ [kind]: d }); }
   // ⬆ 유튜브 — 연결 파일 가져오기 · 채널 연결/해제 · 지금 대본 올리기
@@ -8759,7 +8774,7 @@ export default function App() {
             <div className="st-head"><h3>⚙ 설정</h3><button className="ghost st-x" title="닫기 (Esc)" onClick={() => setSettingsOpen(false)}>✕</button></div>
             <div className="st-tabs">
               {SETTINGS_TABS(owner).map(([id, lbl]) => (
-                <button key={id} data-tab={id} className={settingsTab === id ? 'on' : ''} onClick={() => { setSettingsTab(id); setSettingsMsg(''); if (id === 'yt') ytLoad(); if (id === 'folders') loadAppFolders(); }}>{lbl}</button>
+                <button key={id} data-tab={id} className={settingsTab === id ? 'on' : ''} onClick={() => { setSettingsTab(id); setSettingsMsg(''); if (id === 'yt') ytLoad(); if (id === 'folders') { loadAppFolders(); loadDataHome(); } }}>{lbl}</button>
               ))}
             </div>
             <div className="st-body">
@@ -9017,6 +9032,12 @@ export default function App() {
               </>)}
             </div>)}
             {settingsTab === 'folders' && (<div data-testid="app-folders">
+              {dataHome && (<div className="frow" data-testid="data-home" style={{ alignItems: 'center' }}><label>작업 데이터</label>
+                <span data-testid="data-home-now" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={dataHome.root || dataHome.home}>{dataHome.root || `C드라이브 (${dataHome.home})`}</span>
+                {dataHome.drives.filter((d) => d.ok && !d.here).map((d) => (
+                  <button key={d.letter} className="ghost" data-testid={'data-home-to-' + d.letter} style={{ flex: '0 0 auto' }} disabled={!dataHome.can} title={dataHome.can ? `${d.letter}드라이브 · 빈 공간 ${d.freeGB}GB` : '설치한 프로그램에서만 옮길 수 있습니다'} onClick={() => moveDataHome(d.letter)}>{d.letter}드라이브로 옮기기</button>))}
+                {dataHome.old.length > 0 && <button className="ghost" data-testid="data-home-drop" style={{ flex: '0 0 auto' }} onClick={dropOldData}>옛 폴더 지우기</button>}</div>)}
+              <Hint>설정 · 채널 · 작업 저장본 · 캐시 · 임시 파일을 두는 곳입니다. 처음 설치할 때 내장 D드라이브가 있으면 D드라이브에, 없으면 C드라이브에 둡니다. 구글 드라이브와 외장 디스크에는 둘 수 없습니다(연결이 끊기면 작업이 깨질 수 있습니다). 만든 영상·그림·음성이 저장되는 폴더는 ⚙ 채널편집 → 📁 폴더에서 정합니다.</Hint>
               <Hint>여기 폴더는 <b>모든 채널 공통</b>입니다(채널마다 다른 대본·Vrew·MP4 폴더는 ⚙ 채널편집 → 📁 폴더). 비워 두면 윈도우 「다운로드」 폴더{appFolders.def ? <> (<b>{appFolders.def}</b>)</> : null}에 저장합니다.</Hint>
               {[['reader', '대본 PDF', '📄 대본 보기 → 🖨 A4 PDF 를 저장할 폴더'], ['download', 'URL 받기', '📥 다운로드로 받은 mp3·영상·전사본(.txt)을 저장할 폴더']].map(([k, lbl, ph]) => (
                 <div className="frow" key={k}><label>{lbl}</label>
