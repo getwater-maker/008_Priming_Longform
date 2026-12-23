@@ -62,7 +62,7 @@ const msg = (text, extra = {}) => ({ status: 200, json: { model: 'claude-opus-5-
   try { fs.unlinkSync(process.env.PM_CAPMARKS_FILE); } catch (_) {}
   // API 가 실패하면 CLI 로 한 번 더(진짜 claude CLI 를 부르게 되므로 실행하지 않고 소스로 확인)
   const SCsrc = fs.readFileSync(path.join(__dirname, '..', 'core', 'spell-check.js'), 'utf8');
-  ok(/if \(a\.ok\) \{[\s\S]{0,400}const c = await runCli\(input, o\);/.test(SCsrc) && /if \(!o\.exe && !process\.env\.PM_CLAUDE_EXE && CA\.available\(\)\)/.test(SCsrc), 'API 실패 → CLI 재시도 · 가짜 claude(테스트)를 주면 API 를 건너뛴다');
+  ok(/if \(a\.ok\) \{[\s\S]{0,500}if \(CA\.cliFirst\(\)\) return[\s\S]{0,200}const c = await runCli\(input, o\);/.test(SCsrc) && /if \(!o\.exe && !process\.env\.PM_CLAUDE_EXE && CA\.available\(\)\)/.test(SCsrc), '판매판: API 실패 → CLI 재시도(로이판은 ask 가 구독부터) · 가짜 claude(테스트)를 주면 API 를 건너뛴다');
 
   // ④ 프롬프트 한쪽만 다시 쓰기
   const PIO = require('../core/prompt-io');

@@ -5875,7 +5875,7 @@ async function autoFillPrompts(projects, logger) {
   // 🤖 v0.7.94 — Claude API 하나(Ollama·Gemini 글 생성은 뺐다 · 로이) · 키가 없으면 나레이션으로
   if (!require('./core/claude-api').available()) { logger('⚠ 프롬프트 없는 그룹 — Claude API 키가 없어(⚙ 설정 → 🔑 API 키) 나레이션으로 진행합니다.'); narrationFallback(); return; }
   try {
-    logger('🤖 프롬프트 없는 그룹 — Claude API 로 내용 맞는 프롬프트 자동 생성 중…');
+    logger('🤖 프롬프트 없는 그룹 — Claude 로 내용 맞는 프롬프트 자동 생성 중…');
     const r = await generatePromptsChunked(projects, { includeFn: needsPrompt }, (req) => PromptIO.callLlmTextApi('claude', '', req, { log: logger, label: '프롬프트' }), logger);
     for (const pr of projects) for (const g of pr.groups) if (g.imagePrompt && g.imagePrompt.trim()) g.imagePromptStale = false;
     narrationFallback(); // LLM 응답에서 빠진 그룹도 옛 프롬프트를 쓰지 않는다
@@ -6370,9 +6370,10 @@ ipcMain.handle('kie-key-save', (_e, { key, clear } = {}) => {
 });
 ipcMain.handle('kie-open-key', () => { openLink('https://kie.ai/api-key'); return true; });
 // 🤖 Claude API 키·모델(v0.7.93 · 모델 v0.7.94) — secret-store 'claude' {key, model} · 원문은 돌려주지 않는다(끝 4자리만) · 부르는 곳은 core/claude-api 한 곳
+require('./core/claude-api').setLogger((x) => log(x));   // 🪪·💳 어느 길로 물었는지 늘 남긴다(부르는 곳이 log 를 안 넘겨도)
 ipcMain.handle('claude-key-get', () => {
   const CA = require('./core/claude-api'); const c = CA.cfg();
-  return { has: !!c.key, tail: c.key ? c.key.slice(-4) : '', model: c.model, models: Object.entries(CA.MODELS).map(([id, m]) => ({ id, label: m.label })), uses: Object.entries(CA.USES).map(([id, label]) => ({ id, label, model: c.uses[id] || '' })), spent: CA.spent() };
+  return { has: !!c.key, tail: c.key ? c.key.slice(-4) : '', model: c.model, models: Object.entries(CA.MODELS).map(([id, m]) => ({ id, label: m.label })), uses: Object.entries(CA.USES).map(([id, label]) => ({ id, label, model: c.uses[id] || '' })), spent: CA.spent(), cli: CA.cliInfo() };
 });
 ipcMain.handle('claude-key-save', (_e, { key, clear, model, use } = {}) => {
   if (process.env.PM_UI_SMOKE) return { ok: false };   // 🧪 E2E 는 진짜 키 저장소를 안 건드린다
@@ -6550,12 +6551,12 @@ ipcMain.handle('book-claude-proofread', async (_e, args = {}) => {
     flush();
   }
   const chars = chunks.reduce((k, c) => k + c.lines.join('\n').length, 0);
-  const m = CA.MODELS[CA.cfg().model] || CA.MODELS[CA.DEFAULT_MODEL];
+  const m = CA.MODELS[CA.modelFor('book')];
   const est = (chars * 1.2 * m.in + chars * 0.5 * m.out) / 1e6;   // 거친 추정(생각 토큰 포함) — 확인창용
-  if (args.dry) return { ok: true, chars, chunks: chunks.length, estUsd: est, model: CA.cfg().model };
+  if (args.dry) return { ok: true, chars, chunks: chunks.length, estUsd: est, model: CA.modelFor('book'), sub: CA.cliInfo().found };
   if (!CA.available()) return { ok: false, error: 'Claude API 키가 없습니다 — ⚙ 설정 → 🔑 API 키에 넣으세요.' };
   S.abort = false;
-  log(`📖 교정 제안(Claude) — ${chunks.length}묶음 · ${chars.toLocaleString()}자 · 추정 ≈ $${est.toFixed(2)}`);
+  log(`📖 교정 제안(Claude) — ${chunks.length}묶음 · ${chars.toLocaleString()}자 · ${CA.cliInfo().found ? '구독 한도에서(API 로 가면 ' : '추정 '}≈ $${est.toFixed(2)}${CA.cliInfo().found ? ')' : ''}`);
   const found = []; let next = 0, failed = 0, done = 0;
   const worker = async () => {
     while (next < chunks.length && !S.abort) {

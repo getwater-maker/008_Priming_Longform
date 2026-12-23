@@ -1973,13 +1973,16 @@ export default function App() {
   //   아무 LLM(챗GPT/클로드/제미나이…)에 붙여넣어 답을 받아 등록하는 수동 흐름으로 자동 전환.
   // ☑ 체크박스로 고른 그룹 번호(없으면 null = 전체) — 🔁 다시 쓰기·🔍 검수가 쓴다
   const pickedGroupNums = () => (chkSel && capSel && Array.isArray(capSel.items) && capSel.items.length ? [...new Set(capSel.items.map((x) => x.groupNum))].sort((a, b) => a - b) : null);
-  // 🔁 이미지/영상 프롬프트 다시 쓰기(Claude API · v0.7.94) — 고른 그룹이 있으면 그 그룹만, 없으면 이미지 = 전체 · 영상 = 영상 범위/방식
+  // 💳 확인창의 요금 안내 — 구독(claude -p)이 먼저인 PC 면 그렇게 알린다(v1.1.1)
+  async function claudeFee(apiText) { try { const r = await api.claudeKeyGet(); if (r && r.cli && r.cli.found) return `Claude 구독 한도에서 먼저 씁니다${r.has ? ` · 안 되면 API(${apiText})` : ''}`; } catch {} return apiText; }
+  // 🔁 이미지/영상 프롬프트 다시 쓰기(Claude · v0.7.94) — 고른 그룹이 있으면 그 그룹만, 없으면 이미지 = 전체 · 영상 = 영상 범위/방식
   async function runRewritePrompts(kind) {
     if (!dto) { setStatus('대본을 먼저 여세요'); return; }
     const picked = pickedGroupNums();
     const what = kind === 'video' ? '영상(모션) 프롬프트' : '이미지 프롬프트';
     const scope = picked ? `고른 그룹 ${picked.length}개(G${picked.slice(0, 8).join('·G')}${picked.length > 8 ? '…' : ''})` : (kind === 'video' ? '영상 범위/방식의 그룹 전부' : '모든 그룹');
-    if (!uiConfirm(`🔁 ${what}를 Claude API 로 새로 씁니다.\n대상: ${scope}\n\n지금 프롬프트는 덮어씁니다(Ctrl+Z 로 되돌리기). 그림·영상 파일은 그대로입니다.\n(Claude 충전금에서 요금이 빠집니다)`)) return;
+    const fee = await claudeFee('Claude 충전금에서 요금이 빠집니다');
+    if (!uiConfirm(`🔁 ${what}를 Claude 로 새로 씁니다.\n대상: ${scope}\n\n지금 프롬프트는 덮어씁니다(Ctrl+Z 로 되돌리기). 그림·영상 파일은 그대로입니다.\n(${fee})`)) return;
     setImpBusy(true); setStatus(`🔁 ${what} 다시 쓰는 중… (Claude)`);
     try {
       const d = await api.generatePromptsApi({ mode: kind === 'video' ? 'video' : 'image', groups: picked || undefined, styleName: styleName(), fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel });
@@ -1992,7 +1995,8 @@ export default function App() {
   async function runVisionCheck() {
     if (!dto) { setStatus('대본을 먼저 여세요'); return; }
     const picked = pickedGroupNums();
-    if (!uiConfirm(`🔍 그림을 Claude 가 직접 보고 글자·손가락·노출·시대 불일치 같은 문제를 찾습니다.\n대상: ${picked ? `고른 그룹 ${picked.length}개` : '그림이 있는 모든 그룹'}\n한 장 ≈ $0.01 안팎(추정 · Claude 충전금).\n\n보고만 하고, 다시 그릴지는 끝에 고릅니다.`)) return;
+    const fee = await claudeFee('한 장 ≈ $0.01 안팎(추정 · Claude 충전금)');
+    if (!uiConfirm(`🔍 그림을 Claude 가 직접 보고 글자·손가락·노출·시대 불일치 같은 문제를 찾습니다.\n대상: ${picked ? `고른 그룹 ${picked.length}개` : '그림이 있는 모든 그룹'}\n${fee}.\n\n보고만 하고, 다시 그릴지는 끝에 고릅니다.`)) return;
     setVisionBusy(true); setStatus('🔍 그림 검수 중… (Claude)');
     try {
       const r = await api.claudeVisionCheck({ groups: picked || undefined });
@@ -8860,12 +8864,17 @@ export default function App() {
                   <button className="ghost" style={{ flex: '0 0 auto' }} disabled={!claudeKey.info.has} title="저장된 키를 지웁니다" onClick={() => { if (uiConfirm('Claude API 키를 지울까요?')) saveClaudeKey({ clear: true }); }}>지우기</button>
                 </div>
                 {keyChkMark('claude')}
+                {claudeKey.info.cli && claudeKey.info.cli.first && <div className="kp-line" data-testid="claude-cli-state">
+                  <span className="kp-lab">순서</span>
+                  <span style={{ fontWeight: 600, color: claudeKey.info.cli.found && !claudeKey.info.cli.cooling ? '#16a34a' : '#b45309' }}>{!claudeKey.info.cli.found ? '💳 API 만 — 이 PC 에 Claude Code 가 없습니다' : claudeKey.info.cli.cooling ? `💳 잠시 API 로 — ${claudeKey.info.cli.cooling}` : '🪪 구독(claude -p) 먼저 → 안 되면 💳 API'}</span>
+                  <Hint>Claude Code 가 설치·로그인된 PC 에서는 구독으로 먼저 묻습니다. 쓴 만큼 구독 한도에서 빠지고 API 요금은 없습니다. 로그인이 풀렸거나 한도가 차면 위 API 키(유료)로 넘어가고, 10분 뒤 다시 구독을 씁니다. 어느 길로 물었는지는 로그의 🪪(구독)·💳(API) 줄에 남습니다.</Hint>
+                </div>}
                 <div className="kp-line">
                   <span className="kp-lab">모델</span>
                   <select data-testid="claude-model" value={claudeKey.info.model || 'claude-opus-5-5'} onChange={async (e) => { const m = e.target.value; await api.claudeKeySave({ model: m }); await loadClaudeKey(); }}>
                     {(claudeKey.info.models || [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }]).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                   </select>
-                  <Hint>이 모델은 아래에서 「기본」으로 둔 곳에 씁니다. 키가 없으면 끊어 읽기·맞춤법은 예전처럼 Claude Code(구독)로 합니다.</Hint>
+                  <Hint>이 모델은 아래에서 「기본」으로 둔 곳에 씁니다.</Hint>
                   {claudeKey.info.spent > 0 && <span className="meta" data-testid="claude-spent">이번 실행 ≈ ${Number(claudeKey.info.spent).toFixed(3)}</span>}
                 </div>
                 {/* 🎯 쓰는 곳마다 모델(v0.9.67 · 로이 2026-10-17) — 비우면(기본) 위 모델 · 저장 = secret-store 'claude'.uses */}

@@ -92,7 +92,7 @@ console.log('[2] 유료 호출 문');
   CA.ask({ text: 'x' }).then((r) => ok(r.ok === false && r.noPaid, 'Claude ask() 가 부르지 않고 돌아온다'));
   ok(/PM_NO_PAID === '1'\) return '';/.test(src('core/kie-api.js')) && /PM_NO_PAID === '1'\) throw/.test(src('core/kie-api.js')), 'kie 키·호출 막힘');
   ok(/PM_NO_PAID === '1'\) return '';/.test(src('core/gemini-image.js')), 'Gemini 이미지 키 막힘');
-  ok(/PM_NO_PAID === '1'\) throw/.test(src('core/spell-check.js')), 'claude CLI(끊어 읽기·맞춤법) 막힘');
+  ok(/PM_NO_PAID === '1'\) throw/.test(src('core/claude-cli.js')), 'claude CLI(구독) 막힘');
   delete process.env.PM_NO_PAID;
 }
 

@@ -2,7 +2,9 @@
 /**
  * claude-api.js — 🤖 Claude API 한 곳(2026-10-11, v0.7.94 · 로이 「API 를 쓸 수 있는 곳은 우선 Claude API 로」)
  *   키·모델 = secret-store 'claude' {key, model}(⚙ 설정 → 🔑 API 키) · 쓴 만큼 충전금에서 빠진다(유료).
- *   부르는 곳: 자막 끊어 읽기·맞춤법(spell-check.runClaude — 키가 있으면 여기, 없으면 claude CLI) · 이미지/영상 프롬프트 작성 ·
+ *   🪪 v1.1.1(로이 2026-12-24) **로이판은 구독(`claude -p` · core/claude-cli)이 먼저, 실패하면 API** — 순서는 이 파일 ask() 한 곳.
+ *      판매판은 예전 그대로 API(약관: 남에게 주는 제품은 API 키) · 로그 🪪 = 구독 · 💳 = API(유료).
+ *   부르는 곳: 자막 끊어 읽기·맞춤법(spell-check.runClaude) · 이미지/영상 프롬프트 작성 ·
  *              그림 검수(그림을 직접 봄) · 출판 소개글·교정 · 목소리 설명 번역 · 보이스디자인 설명 만들기.
  *   ⛔ npm 의존성을 늘리지 않으려고 SDK 대신 전역 fetch(라이트 업데이트 — CLAUDE.md §2).
  *   ⛔ E2E(PM_UI_SMOKE)는 `global.__claudeApiTest = { cfg:{key,model}, fetch }` 가짜 없이는 부르지 않는다(로이 충전금).
@@ -10,6 +12,7 @@
  *   main 전용(전역 fetch·fs) — 렌더러 번들에 넣지 말 것.
  */
 const fs = require('fs');
+const CLI = require('./claude-cli');
 
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const DEFAULT_MODEL = 'claude-opus-5-5';
@@ -46,7 +49,34 @@ function cfg() {
 // 이 쓰임이 실제로 쓸 모델 — 직접 넘긴 model > 그 쓰임에 고른 모델 > 기본 모델
 function modelFor(use, model, c = cfg()) { return MODELS[model] ? model : (use && c.uses[use]) || c.model; }
 // 🤖 무인 제작(PM_NO_PAID=1 · v1.0.18 · 2.0 주문 = 바깥 유료 호출 0) — 키가 있어도 없는 것으로 본다
-const available = () => process.env.PM_NO_PAID !== '1' && !!cfg().key;
+//   구독(claude -p)이나 API 키 중 하나라도 있으면 쓸 수 있다
+const available = () => process.env.PM_NO_PAID !== '1' && (cliOn() || !!cfg().key);
+
+// ── 🪪 구독(claude -p) 먼저 ─────────────────────────────────────────────
+/** 이 판이 구독을 먼저 쓰나 — 로이판만. 🧪 E2E 는 가짜(__claudeApiTest.cli = true + PM_CLAUDE_EXE)를 준 때만(진짜 구독 금지) */
+function cliFirst() {
+  if (process.env.PM_UI_SMOKE) return !!(global.__claudeApiTest && global.__claudeApiTest.cli);
+  return require('./edition').has('claudeCli');
+}
+const cliOn = () => cliFirst() && !!CLI.findExe();
+// 구독이 막히면(로그인 만료·한도) 매번 헛걸음하지 않게 잠시 API 로만 — 키가 없으면 쉬지 않는다(갈 곳이 구독뿐)
+const COOL_MS = 10 * 60000;
+let _coolUntil = 0, _coolWhy = '', _failRow = 0;
+function _cliFailed(error) {
+  _failRow++;
+  if (/로그인|limit|한도|429/i.test(error) || _failRow >= 2) { _coolUntil = Date.now() + COOL_MS; _coolWhy = error; _failRow = 0; }
+}
+const cliInfo = () => ({ first: cliFirst(), found: cliOn(), cooling: Date.now() < _coolUntil ? _coolWhy : '' });
+let _logger = null;
+const setLogger = (fn) => { _logger = fn; };
+const NO_SYSTEM = '요청한 내용에만, 요청한 형식으로 답한다.';   // 비우면 Claude Code 기본 지침이 실린다
+async function askCli(o, model) {
+  const r = await CLI.run({ text: o.text, content: o.content, system: o.system || NO_SYSTEM, model, effort: o.effort, timeoutMs: Math.max(o.timeoutMs || 600000, 120000) });
+  if (r.ok && !String(r.result).trim()) return { ok: false, error: 'claude 답에 글이 없습니다', ms: r.ms };
+  if (!r.ok) return r;
+  _failRow = 0; _coolUntil = 0;
+  return { ok: true, text: r.result, usage: r.usage, costUsd: 0, model, ms: r.ms, via: 'cli' };   // costUsd 0 = API 요금 없음(구독 한도에서)
+}
 const costOf = (model, usage) => {
   const p = MODELS[model] || MODELS[DEFAULT_MODEL]; const u = usage || {};
   const inTok = (Number(u.input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0) * 1.25 + (Number(u.cache_read_input_tokens) || 0) * 0.1;
@@ -69,14 +99,27 @@ function errText(status, j, raw) {
  * 한 번 묻기.
  * @param {{system?:string, text?:string, content?:Array, model?:string, maxTokens?:number, timeoutMs?:number, effort?:string, label?:string, log?:Function}} o
  *   content = 사용자 메시지 블록 배열(그림 넣을 때) · 없으면 text 하나
- * @returns {Promise<{ok:true, text, usage, costUsd, model, ms} | {ok:false, error, ms}>}
+ * @returns {Promise<{ok:true, text, usage, costUsd, model, ms, via:'cli'|'api'} | {ok:false, error, ms}>}
  */
 async function ask(o = {}) {
   const t0 = Date.now();
   const c = cfg();
   if (process.env.PM_NO_PAID === '1') return { ok: false, error: '무인 제작 — 바깥 유료 호출(Claude)을 하지 않습니다', noKey: true, noPaid: true, ms: 0 };
-  if (!c.key) return { ok: false, error: 'Claude API 키가 없습니다 — ⚙ 설정 → 🔑 API 키에 넣으세요', noKey: true, ms: 0 };
   const model = modelFor(o.use, o.model, c);
+  const say = (m) => { const f = o.log || _logger; if (f) try { f(m); } catch (_) {} };
+  const name = o.label || String(USES[o.use] || '').replace(/^[^가-힣A-Za-z]+/, '');
+  if (cliOn() && (!c.key || Date.now() >= _coolUntil)) {
+    const r = await askCli(o, model);
+    if (r.ok) {
+      const u = r.usage || {}; const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+      say(`🪪 Claude 구독(claude -p) ${name ? name + ' ' : ''}— 입력 ${inTok} · 출력 ${u.output_tokens || 0} 토큰 · ${(r.ms / 1000).toFixed(1)}초 (API 요금 없음 · 구독 한도에서)`);
+      return r;
+    }
+    _cliFailed(r.error);
+    if (!c.key) return { ...r, noKey: /로그인|없습니다\(|claude 가 없습니다$/.test(r.error) };
+    say(`↪ Claude 구독(claude -p) 실패 — ${r.error} → API 로 넘어갑니다(유료)${Date.now() < _coolUntil ? ' · 10분 동안은 바로 API 로' : ''}`);
+  }
+  if (!c.key) return { ok: false, error: 'Claude API 키가 없습니다 — ⚙ 설정 → 🔑 API 키에 넣으세요', noKey: true, ms: 0 };
   const body = {
     model, max_tokens: o.maxTokens || 16000,
     messages: [{ role: 'user', content: o.content || String(o.text || '') }],
@@ -108,9 +151,9 @@ async function ask(o = {}) {
     const usage = (j && j.usage) || null;
     const costUsd = costOf((j && j.model) || model, usage);
     _spent += costUsd;
-    if (o.log) { try { o.log(`💳 Claude ${o.label ? o.label + ' ' : ''}— 입력 ${(usage && usage.input_tokens) || 0} · 출력 ${(usage && usage.output_tokens) || 0} 토큰 ≈ $${costUsd.toFixed(4)} (이번 실행 누적 ≈ $${_spent.toFixed(3)})`); } catch (_) {} }
+    say(`💳 Claude API ${name ? name + ' ' : ''}— 입력 ${(usage && usage.input_tokens) || 0} · 출력 ${(usage && usage.output_tokens) || 0} 토큰 ≈ $${costUsd.toFixed(4)} (이번 실행 누적 ≈ $${_spent.toFixed(3)})`);
     if (!text.trim()) return { ok: false, error: j && j.stop_reason === 'max_tokens' ? 'Claude 답이 너무 길어 잘렸습니다' : 'Claude 답에 글이 없습니다', ms: Date.now() - t0 };
-    return { ok: true, text, usage, costUsd, model: (j && j.model) || model, ms: Date.now() - t0 };
+    return { ok: true, text, usage, costUsd, model: (j && j.model) || model, ms: Date.now() - t0, via: 'api' };
   }
 }
 
@@ -132,4 +175,4 @@ function parseJson(text) {
   try { return JSON.parse(r.slice(a, b + 1)); } catch { return null; }
 }
 
-module.exports = { ask, available, cfg, modelFor, imageBlock, parseJson, costOf, MODELS, USES, DEFAULT_MODEL, spent: () => _spent };
+module.exports = { ask, available, cliFirst, cliInfo, setLogger, _resetCli: () => { _coolUntil = 0; _coolWhy = ''; _failRow = 0; }, cfg, modelFor, imageBlock, parseJson, costOf, MODELS, USES, DEFAULT_MODEL, spent: () => _spent };

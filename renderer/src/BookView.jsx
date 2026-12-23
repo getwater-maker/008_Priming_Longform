@@ -725,7 +725,7 @@ body{overflow-y:scroll;display:flex;flex-direction:column}
     try {
       const d = await api.bookClaudeProofread({ dry: true });
       if (!d || !d.ok) { setAiBook((x) => ({ ...x, error: (d && d.error) || '실패' })); return; }
-      if (!window.confirm(`🔎 원고 ${d.chars.toLocaleString()}자를 ${d.chunks}묶음으로 나눠 Claude(${d.model})에게 맞춤법 교정 제안을 받습니다.\n예상 요금 ≈ $${d.estUsd.toFixed(2)} (거친 추정 · Claude 충전금)\n\n원고는 고치지 않고, 제안을 「…_교정제안.md」 보고서로 저장합니다. 진행할까요?`)) return;
+      if (!window.confirm(`🔎 원고 ${d.chars.toLocaleString()}자를 ${d.chunks}묶음으로 나눠 Claude(${d.model})에게 맞춤법 교정 제안을 받습니다.\n${d.sub ? `Claude 구독 한도에서 먼저 씁니다(API 로 넘어가면 ≈ $${d.estUsd.toFixed(2)} · 거친 추정)` : `예상 요금 ≈ $${d.estUsd.toFixed(2)} (거친 추정 · Claude 충전금)`}\n\n원고는 고치지 않고, 제안을 「…_교정제안.md」 보고서로 저장합니다. 진행할까요?`)) return;
       setAiBook((x) => ({ ...x, busy: 'proof', error: '', proof: null })); setStatus('🔎 교정 제안 받는 중… (Claude · 로그에 진행)');
       const r = await api.bookClaudeProofread({});
       if (r && r.ok) { setAiBook((x) => ({ ...x, proof: r })); setStatus(`🔎 교정 제안 ${r.count}건 — 보고서 저장`); }

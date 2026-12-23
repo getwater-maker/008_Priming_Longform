@@ -63,6 +63,8 @@ const FEATURES = {
   music:        { label: '🎵 음악', editions: S, files: ['core/music-service.js', 'core/music-phase.js', 'core/playlist-categories.js', 'core/playlist-plan.js', 'core/music-ai-connect.js', 'mcp/music-mcp.js', 'core/sfx-service.js'], channels: [/^music-/, /^sfx-/] },
   // 🎙 VoxCPM2 로컬 음성 엔진(v1.0.97) — 이 PC(메인 PC)에만 실행 환경이 있다 · ⚠ core/vox-check(비교 규칙)는 pipeline 이 읽으므로 같이 뺀다(부르는 쪽이 has 를 본다)
   voxcpm:       { label: '🎙 VoxCPM2 음성', editions: S, files: ['voxcpm/', 'core/voxcpm-service.js', 'core/vox-check.js', 'core/vox-verify.js', 'tts/providers/voxcpm-provider.js'] },
+  // 🪪 Claude 구독(claude -p) 먼저(v1.1.1) — 순서만 로이판 몫(core/claude-cli.js 는 판매판에도 남는다 — API 실패 때 예전 폴백)
+  claudeCli:    { label: '🪪 Claude 구독 먼저', editions: S, files: [] },
   monitorOff:   { label: '🌙 모니터 끄기', editions: S, files: [], channels: [/^monitor-off$/] },
   qwenDesign:   { label: '🎨 보이스디자인', editions: S, files: ['core/qwen-design.js'], channels: [/qwen-design/] },
   omniServer:   { label: '🖧 메인 PC 음성 서버', editions: S, files: ['core/studio-env.js'] },
