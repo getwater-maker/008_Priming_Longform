@@ -284,7 +284,7 @@ const CAP_POS_OPTIONS = [0.3, 0.15, 0, -0.15, -0.3]; // 상하위치 select 값 
 // 🎨 자막 모양(2026-09-24 로이 「자막 형태를 변경하는 기능」) — 채널 capLong 에 함께 저장한다.
 //   기본값 = 지금까지의 모양(흰 글자 · 검정 테두리 6 · 배경 없음) → 안 건드린 채널은 결과가 그대로다.
 //   🎨 2026-09-25 — 채널 기본 **자막 서식** 전체(글꼴·기울임·밑줄·취소선·간격·이중 테두리·형광펜·그림자·효과)로 넓혔다.
-//   정리 규칙은 core/caption-format 하나(.vrew·MP4·화이트보드와 같은 코드). 키 이름이 옛 모양과 같아 옛 채널도 그대로 읽힌다.
+//   정리 규칙은 core/caption-format 하나(.vrew·MP4 와 같은 코드). 키 이름이 옛 모양과 같아 옛 채널도 그대로 읽힌다.
 //   ⚠ capLookOf 가 채널 편집의 **읽기(mkCap)·저장(capToStyle) 두 곳**에서 쓰인다 — 여기서 키를 빠뜨리면 저장할 때 사라진다(v0.3.8 계열).
 const CAP_LOOK_DEFAULT = { ...CF.FMT_DEFAULT };
 function capLookOf(c) {
@@ -383,12 +383,6 @@ const SETTINGS_TAB_ALIAS = (tab, owner) => {
 };
 const SCRIPT_STYLE_ID = '__script__';   // 📜 이미지 스타일 목록의 「대본스타일」 — main.js 의 SCRIPT_STYLE_ID 와 같은 값
 const QSTATUS = { idle: '대기', running: '진행중', done: '완료', failed: '실패' };
-
-// ✏ 화이트보드 자막 기본값 — ⚠ core/whiteboard-subtitle.js 의 SUB_DEFAULTS·FONT_CANDIDATES 와 **같은 값**이어야 한다.
-//   렌더러는 core 를 require 할 수 없어 두 벌이다 → test/whiteboard-subtitle.test.js 가 어긋나면 실패시킨다.
-const WB_SUB_DEFAULT = { font: 'Malgun Gothic', sizePct: 5.2, pos: 'bottom', marginPct: 7.5, bold: true };
-const WB_SUB_FONTS = ['Malgun Gothic', 'Noto Sans KR', 'NanumGothic', 'Gulim', 'Batang'];
-const WB_SUB_POS = [['bottom', '아래'], ['middle', '가운데'], ['top', '위']];
 
 // 스타일 편집 모달의 한 행 — **모든 스타일이 같다**(이름·프롬프트 수정 · 삭제 · 순서변경).
 //   🔑 옛 「기본 · 읽기전용」 구분은 폐기했다(로이 2026-09-16) — 기본이라고 고칠 수 없을 이유가 없고,
@@ -579,7 +573,7 @@ if (typeof window !== 'undefined' && !window.__dlgPatched) {
 function uiConfirm(msg) { return window.confirm(msg); }
 function uiAlert(msg) { return window.alert(msg); }
 
-function normOutTargetUi(v) { return v === 'whiteboard' || v === 'mp4' ? v : 'vrew'; }
+function normOutTargetUi(v) { return v === 'mp4' ? v : 'vrew'; }
 
 // 🌏 보이스디자인 언어별 기본 문장(약 10초 — 끝 감쇠를 잘라내고도 참조음성으로 쓸 5초가 남게)
 const VD_MAX_COUNT = 8;   // 🎨 한 번에 만들 후보 상한 — 하나에 수 초 · GPU 하나라 차례로 만든다
@@ -694,12 +688,11 @@ export default function App() {
   //   ⚠ 고르는 곳은 여기 하나뿐이다(채널 기본값을 두지 않는다 — 작업마다 달라지는 선택이라
   //     채널에 박으면 오히려 헷갈리고, 진입점이 둘이면 반드시 어긋난다).
   const [outMode, setOutMode] = useState('full');
-  // ✏ 완성물 종류 — 'vrew'(Vrew 에서 마무리) | 'whiteboard'(손그림 MP4 · 4단계 2026-09-05). 헤더 「④ 완성」에서 고른다.
+  // ✏ 완성물 종류 — 'vrew'(Vrew 에서 마무리) | 'mp4'. 헤더 「④ 완성」에서 고른다.
   // 🎬 'mp4' = .vrew 를 만든 뒤 Vrew 없이 유튜브 업로드용 MP4 로 굽는다(core/vrew-render.js).
-  //   ⚠ 정규화는 반드시 이 함수 하나로 — 예전엔 4곳에 `=== 'whiteboard' ? 'whiteboard' : 'vrew'` 가 박혀 있어
+  //   ⚠ 정규화는 반드시 이 함수 하나로 — 예전엔 4곳에 따로 박혀 있어
   //     새 값을 고르면 저장·복원 때 조용히 .vrew 로 되돌아갔다(v0.3.50 「골라도 되돌아가던 것」과 같은 계열).
   const [outTarget, setOutTarget] = useState('vrew');
-  const [wbCfg, setWbCfg] = useState(null);   // 화이트보드 렌더 설정(출력 긴변·동시 개수) — PC 별 파일
   // 📂 완성 후 열기 — 만든 .vrew·MP4 를 바로 열지(ON, 기본) · 열지 않을지(OFF — 자는 동안 돌릴 때 MP4 가 재생되지 않게, 로이 2026-09-26).
   //   단건 ⚡ 만들기와 큐 순차 제작이 **같은 체크 하나**를 쓴다. PC 별로 기억한다(pm.openAfterMake).
   const [openEachVrew, setOpenEachVrew] = useState(() => lsGet('pm.openAfterMake', '1') !== '0');
@@ -1158,7 +1151,6 @@ export default function App() {
     api.onAutosaved((info) => setAutoSavedAt((info && info.at) || Date.now()));
     api.getAppVersion().then((v) => { if (v) setAppVersion(v); }).catch(() => {});
     loadPresets().then(loadStyles);
-    api.getWhiteboardConfig().then((c) => { if (c) setWbCfg(c); }).catch(() => {});
     // 시작/재로드 시 큐 복원 — 지난 세션 큐 + 활성 대본 화면 복구
     api.listQueue().then((r) => {
       if (!r) return;
@@ -1806,29 +1798,25 @@ export default function App() {
       fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel,
       dry: false, videoEngine, flowVideoModel, flowCount,
       aiNotice, // 사용자 선택(작업바 토글)
-      outMode: effOutMode(),  // 전체 / 음성만 / 화면만 (화이트보드는 늘 전체)
-      outTarget, // .vrew / ✏ 화이트보드 MP4
+      outMode,  // 전체 / 음성만 / 화면만
+      outTarget, // .vrew / 🎬 유튜브 MP4
       openVrew: openEachVrew, // 📂 완성 후 열기(체크 해제 = 다 만들어도 열지 않는다)
       uploadAfter: uploadArg, // ⬆ 완성 후 업로드(null = 채널 설정대로)
     };
   }
-  // ✏ 화이트보드는 음성·그림이 **둘 다** 있어야 만들어진다 → 출력 방식을 늘 「전체」로 본다
-  //   (옛 ✏ 렌더 버튼이 서버에서 outMode:'full' 로 강제하던 것을 ⚡ 만들기로 옮겼다 — 2026-09-24 버튼 통일).
-  function effOutMode() { return outTarget === 'whiteboard' ? 'full' : outMode; }
-  // 이 완성 종류에 비디오 프롬프트가 필요한가 — 화이트보드는 그룹 이미지만 쓴다(비디오 단계를 건너뛴다).
-  function needVideoPrompts() { return (outTarget === 'whiteboard' || videoEngine === 'none') ? 'none' : 'range'; }
+  // 비디오 프롬프트가 필요한가 — 비디오 「없음」이면 요구하지 않는다.
+  function needVideoPrompts() { return videoEngine === 'none' ? 'none' : 'range'; }
   async function runMake(shortsNum) {
     const args = makeArgs(shortsNum);
     // ⚠ 「🎤 음성만」은 이미지를 만들지 않으므로 이미지 프롬프트를 요구하지 않는다(요구하면 못 만든다).
-    const om = effOutMode();
+    const om = outMode;
     const _needImg = (om === 'audio') ? 'none' : 'all';
     const _needVid = (om === 'audio') ? 'none' : needVideoPrompts();
     if (!ensurePromptsFilled(shortsNum, { image: _needImg, video: _needVid })) return; // 만들기=전체 이미지 + 범위 i2v
     if (om !== 'audio') { const sid = await runStyleId(); if (sid === undefined) { setStatus('스타일을 고르지 않아 취소했습니다'); return; } args.styleId = sid; }
-    const tgt = outTarget === 'whiteboard' ? '✏ 화이트보드 MP4' : outTarget === 'mp4' ? '.vrew → 🎬 유튜브 MP4' : '.vrew';
+    const tgt = outTarget === 'mp4' ? '.vrew → 🎬 유튜브 MP4' : '.vrew';
     setStatus(om === 'audio' ? '⚡ 음성만 제작중… (TTS→.vrew)'
       : om === 'visual' ? '⚡ 화면만 제작중… (이미지→.vrew · 음성은 Vrew 에서)'
-      : outTarget === 'whiteboard' ? '⚡ 제작중… (TTS+이미지 → ✏ 화이트보드 렌더)'
       : `⚡ 전체 제작중… (TTS+이미지→영상→${tgt})`);
     try { const d = await api.makeAll(args); setDto(d); setStatus(`⚡ 완료 — ${tgt}`); }
     catch (e) { logline(e.message); setStatus(/제작 중단됨/.test(e.message) ? '⏹ 제작 중단됨 — 다시 만들면 이어서 진행합니다' : '⚠ 제작 미완료 — 로그를 확인하세요'); }
@@ -1854,10 +1842,10 @@ export default function App() {
       if (it && (it.status !== 'done' || !it.run?.completed)) plan.push({ mode: 'longform', id: it.id, settings: it.settings || null });
     }
     if (!plan.length) { setStatus('만들 대본이 없습니다 (모두 완료됨 — 다시 만들려면 해당 큐를 지우고 다시 여세요)'); return; }
-    if (!ensurePromptsFilled(null, { image: effOutMode() === 'audio' ? 'none' : 'all', video: effOutMode() === 'audio' ? 'none' : needVideoPrompts() })) return; // 현재 표시 대본 기준 빈 프롬프트 검사 ('없음'·화이트보드는 i2v 불요)
+    if (!ensurePromptsFilled(null, { image: outMode === 'audio' ? 'none' : 'all', video: outMode === 'audio' ? 'none' : needVideoPrompts() })) return; // 현재 표시 대본 기준 빈 프롬프트 검사 ('없음'은 i2v 불요)
     const batchStyle = styleId || null;   // 📜 대본스타일 — 지금 대본에 🎨 줄이 없으면 시작 전에 묻고, 고른 값은 🎨 줄 **없는** 대본에만(styleFallback · v0.9.64)
     const batchFb = {};
-    if (effOutMode() !== 'audio') {
+    if (outMode !== 'audio') {
       if (styleId === SCRIPT_STYLE_ID && !scriptStyleHit()) { const fb = await runStyleId(); if (fb === undefined) { setStatus('스타일을 고르지 않아 취소했습니다'); return; } batchFb.styleFallback = fb; }
     }
     setStatus(`⚡⚡ 큐 순차 제작중… (${plan.length}개)`);
@@ -1869,7 +1857,7 @@ export default function App() {
       //   폴백으로 쓰인다. 안 보내면 서버가 getPreset(null)=기본 채널로 떨어져 **엉뚱한 목소리**로 합성된다
       //   (2026-08-31 실사고: 대본 4개를 한 번에 열면 마지막 1개만 presetName 이 저장돼 있었다).
       // 영상 범위는 공통으로 보내지 않는다 — main 이 대본마다 자기 범위(저장값 → 도입부)를 쓴다(v0.5.73).
-      const r = await api.runBatch({ plan, common: { captionStyle: capOverride(), captionMaxChars: effCap, videoEngine, imgEngine, flowVideoModel, flowCount, styleId: batchStyle, ...batchFb, presetName: presetName || null, ttsSpeed: ttsSpeed != null ? ttsSpeed : null, outTarget, aiNotice, outMode: effOutMode(), uploadAfter: uploadArg }, openEach: openEachVrew });
+      const r = await api.runBatch({ plan, common: { captionStyle: capOverride(), captionMaxChars: effCap, videoEngine, imgEngine, flowVideoModel, flowCount, styleId: batchStyle, ...batchFb, presetName: presetName || null, ttsSpeed: ttsSpeed != null ? ttsSpeed : null, outTarget, aiNotice, outMode, uploadAfter: uploadArg }, openEach: openEachVrew });
       if (r && r.queue) setQueue(r.queue);
       if (r && r.dto) { setDto(r.dto); setFtitle(r.dto.fileTitle || ''); }
       setStatus(r && r.aborted ? '⏹ 제작 중단됨 — 다시 만들면 미완료 작업부터 이어갑니다' : r && r.failed ? '⚠ 제작 미완료 — 문제를 해결한 뒤 만들기를 누르면 이 작업부터 재개합니다' : r && r.stoppedEarly ? `⏸ 이번 편까지 만들고 멈춤 — 남은 ${r.remaining}편은 ⚡ 만들기를 다시 누르면 이어서 만듭니다` : '⚡⚡ 큐 제작 완료');
@@ -1901,8 +1889,8 @@ export default function App() {
     } catch (e) { logline('다시 연결 오류: ' + e.message); setStatus('다시 연결 오류'); }
   }
   // 💾 .vrew · 🎬 MP4 굽기 · ✏ 렌더 버튼은 **⚡ 만들기 하나로 통일**했다(로이 2026-09-24).
-  //   ⚡ 만들기가 이미 만든 음성·이미지·영상은 건너뛰고(이어받기) ④ 완성의 선택(.vrew / ✏ 화이트보드 / 🎬 유튜브 MP4)대로
-  //   끝을 낸다 → 세 버튼은 결과가 사실상 같았다. IPC(export-vrew · whiteboard-build)는 테스트·CLI 용으로 남긴다.
+  //   ⚡ 만들기가 이미 만든 음성·이미지·영상은 건너뛰고(이어받기) ④ 완성의 선택(.vrew / 🎬 유튜브 MP4)대로
+  //   끝을 낸다 → 세 버튼은 결과가 사실상 같았다. IPC(export-vrew)는 테스트·CLI 용으로 남긴다.
   async function attachAsset(shortsNum, groupNum) {
     setStatus('이미지/영상 첨부…');
     try { const d = await api.attachAsset({ shortsNum, groupNum }); setDto(d); setStatus('첨부 완료'); }
@@ -2481,14 +2469,6 @@ export default function App() {
   async function saveUpCfg(patch) { try { setUpCfg(await api.setUpscaleConfig(patch)); } catch (e) { logline('업스케일 설정 오류: ' + e.message); } }
   async function saveGiCfg(patch) { try { setGiCfg(await api.setGeminiImageConfig(patch)); } catch (e) { logline('나노바나나 설정 오류: ' + e.message); } }
   async function saveGiKey(k) { try { await api.setGeminiKey(k || ''); setGiKey(k || ''); setStatus('🍌 나노바나나(이미지) Gemini 키 저장됨'); } catch (e) { logline('Gemini 키 저장 오류: ' + e.message); } }
-  // ✏ 화이트보드 — 설정 저장 · 장면 계획(관문 A 만) · 렌더(관문 A→B→렌더)
-  async function saveWbCfg(patch) {
-    const next = { ...(wbCfg || {}), ...patch }; setWbCfg(next);
-    try { const saved = await api.setWhiteboardConfig(patch); if (saved) setWbCfg(saved); } catch (e) { logline('화이트보드 설정 저장 오류: ' + e.message); }
-  }
-  async function showWhiteboardPlan() {
-    try { await api.whiteboardPlan({ shortsNum: null }); } catch (e) { logline('장면 계획 오류: ' + e.message); }
-  }
   // window.prompt 대체 — Electron 렌더러에서 prompt()가 미지원/예외라, 이름 입력을 모달로 받아 Promise 로 반환.
   // ➕ 삽입 — 그림·영상·오디오를 정한 클립(문장) 범위 동안(v0.5.54) · 🏷 채널 로고
   const [logoCfg, setLogoCfg] = useState({ on: false, path: '', size: 12, pos: null });   // pos = 채널 기본 자리 {x,y}(0..1) — ⚙ 채널편집 logoX·logoY
@@ -3897,6 +3877,7 @@ export default function App() {
       setPresets(ps || []); setPresetName(name); setNewChanName('');
       setStatus(`채널 "${name}" 추가됨 — 세부 설정을 편집하세요`);
       await openChannelEditor(name);   // 만든 채널을 바로 편집 대상으로
+      loadAppFolders();
       setChTab('basic');
     } catch (e) { uiAlert('채널 추가 실패:\n' + e.message); }
   }
@@ -3990,19 +3971,16 @@ export default function App() {
       vidSel: normVidSel(p.vidSel),            // 🎬 영상 대상 방식(채널 기본값) — ⚠ 아래 저장 patch 에도 실을 것
       videoSound: VLook.normChanVsound(p.videoSound),   // 🔊 영상 소리(채널 기본값 · v1.0.61) — ⚠ 아래 저장 patch 에도 실을 것
       outLong: p.outLong || p.outputFolder || '',
-      // ✏ 화이트보드 완성물이 떨어질 폴더 — 비어 있으면 main 이 윈도우 다운로드 폴더를 채워 보낸다.
-      outWhiteboard: p.outWhiteboard || '',
       outUpload: p.outUpload || '',
       // ⬆ 유튜브 자동 업로드 — ⚠ 안 실으면 저장할 때 빈 값으로 덮인다(v0.3.8 계열)
       ytAuto: !!p.ytAuto, ytChannelId: p.ytChannelId || '',
       ytSchedule: { on: !!(p.ytSchedule && p.ytSchedule.on), time: (p.ytSchedule && p.ytSchedule.time) || '18:00' },   // ⏰ 예약 업로드(KST) · ⚠ 저장 patch 에도
       ytPrivacy: p.ytPrivacy === 'private' ? 'private' : 'unlisted',   // 👁 올릴 때 공개 상태(v1.0.58 · 기본 일부 공개 · 판정 core/yt-schedule.privacyFor) · ⚠ 저장 patch 에도
       ytPlaylist: p.ytPlaylist || '',   // 🧷 업로드 마무리 — 이 채널 영상을 담을 재생목록 이름(패키징에 없을 때) · ⚠ 저장 patch 에도
-      // 💬 화이트보드 자막 모양(글자·위치·폰트) — 저장된 값이 없으면 기본값으로 시작한다.
-      wbSub: { ...WB_SUB_DEFAULT, ...(p.wbSub || {}) },
       split: { intro: sl.introSentenceSize || 3, main: sl.mainSentenceSize || 10, short: sl.shortLen || 10, long: sl.longLen || 20, mode: sl.splitMode === 'sentence' ? 'sentence' : (sl.splitMode === 'h2' ? 'h2' : 'h3') },
       _raw: p,
     });
+    loadAppFolders();   // 📁 폴더 탭이 빈 칸에 보여 줄 기본 저장 폴더(outDef)
     setChTab('basic'); // 열 때마다 첫 탭부터
     api.ytStatus().then((st) => { if (st) setYtSt(st); }).catch(() => {});
     setChOpen(true);
@@ -4492,20 +4470,11 @@ export default function App() {
       vidSel: normVidSel(ch.vidSel),            // 🎬 영상 대상 방식 — ⚠ 마찬가지
       videoSound: VLook.normChanVsound(ch.videoSound),   // 🔊 영상 소리 — ⚠ 마찬가지(안 실으면 저장 때 지워진다)
       outLong: (ch.outLong || '').trim(),
-      outWhiteboard: (ch.outWhiteboard || '').trim(),    // ✏ 화이트보드 MP4·자막이 떨어질 폴더
       outUpload: (ch.outUpload || '').trim(),            // 🎬 유튜브 업로드용 MP4 가 떨어질 폴더 — ⚠ patch 에 안 실으면 저장 때 빈 값으로 덮인다
       ytAuto: !!ch.ytAuto && !!ch.ytChannelId, ytChannelId: ch.ytChannelId || '',   // ⬆ 유튜브 자동 업로드(공개 상태 = ytPrivacy) — ⚠ patch 에 안 실으면 덮인다
       ytSchedule: { on: !!(ch.ytSchedule && ch.ytSchedule.on) && /^\d{1,2}:\d{2}$/.test((ch.ytSchedule && ch.ytSchedule.time) || ''), time: (ch.ytSchedule && ch.ytSchedule.time) || '18:00' },   // ⏰ 예약 업로드 — ⚠ 마찬가지
       ytPlaylist: String(ch.ytPlaylist || '').trim(),   // 🧷 업로드 마무리 재생목록 이름 — ⚠ 마찬가지
       ytPrivacy: ch.ytPrivacy === 'private' ? 'private' : 'unlisted',   // 👁 올릴 때 공개 상태 — ⚠ 마찬가지
-      // 💬 화이트보드 자막 모양 — ⚠ patch 에 안 실으면 저장할 때 빈 값으로 덮인다(v0.3.8 계열)
-      wbSub: {
-        font: (ch.wbSub && ch.wbSub.font) || WB_SUB_DEFAULT.font,
-        sizePct: numOr(ch.wbSub && ch.wbSub.sizePct, WB_SUB_DEFAULT.sizePct),
-        pos: (ch.wbSub && ch.wbSub.pos) || WB_SUB_DEFAULT.pos,
-        marginPct: numOr(ch.wbSub && ch.wbSub.marginPct, WB_SUB_DEFAULT.marginPct),
-        bold: !(ch.wbSub && ch.wbSub.bold === false),
-      },
       // 분할옵션(롱폼)
       split: { introSentenceSize: numOr(ch.split.intro, 3), mainSentenceSize: numOr(ch.split.main, 10), shortLen: numOr(ch.split.short, 10), longLen: numOr(ch.split.long, 20), splitMode: ch.split.mode === 'h2' ? 'h2' : (ch.split.mode === 'sentence' ? 'sentence' : 'h3') },
       aiNotice: { ...((ch._raw && ch._raw.aiNotice) || {}), enabled: !!ch.aiNotice,
@@ -4670,13 +4639,12 @@ export default function App() {
   }
   async function runYtUpload() {
     try {
-      const r = await api.ytUploadCurrent({ presetName, kind: outTarget === 'whiteboard' ? 'whiteboard' : 'mp4' });
+      const r = await api.ytUploadCurrent({ presetName, kind: 'mp4' });
       if (r && r.queued) setStatus(`⬆ 유튜브 업로드 ${r.queued}건 시작 (채널 설정 공개 상태 · 기본 일부 공개)${r.skipped ? ` · 건너뜀 ${r.skipped}건(로그 참고)` : ''}`);
       else if (r && r.skipped) setStatus(`⬆ 올릴 영상이 없습니다 — ${r.skipped}건 건너뜀(로그 참고)`);
     }
     catch (e) { uiAlert(String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
   }
-  async function pickOutWhiteboard() { const d = await api.pickDir(); if (d) setCh((c) => ({ ...c, outWhiteboard: d })); }
   // 🎬 리모션 발음사전(.md 표) — 채널에 저장한다. 매번 손으로 고르면 언젠가 한 번 빠지고,
   //   사전 없이 합성된 것은 캐시 키가 달라 나중에 물릴 때 **그 강 전체가 재합성**된다.
   async function pickDict() {
@@ -6605,30 +6573,18 @@ export default function App() {
   const ribFinish = () => (<>
           <span className="hgroup">
             <span className="glabel">④ 완성</span>
-            <select title="완성물 종류 — .vrew(Vrew 에서 마무리) 또는 ✏ 화이트보드 MP4(손그림 애니메이션 · 이미지가 종이 위에 그려지듯 드러남). 화이트보드는 음성·자막까지 얹혀 그대로 올릴 수 있습니다." value={outTarget} onChange={(e) => setOutTarget(e.target.value)}>
+            <select title="완성물 종류 — .vrew(Vrew 에서 마무리) 또는 🎬 유튜브 MP4(음성·자막까지 구워 그대로 올릴 수 있는 영상)." value={outTarget} onChange={(e) => setOutTarget(e.target.value)}>
               <option value="vrew">.vrew (Vrew)</option>
-              {feat('whiteboard') && <option value="whiteboard">✏ 화이트보드 MP4</option>}
               <option value="mp4">🎬 유튜브 MP4</option>
             </select>
             {/* 📂 완성 후 열기(v0.5.79) — 헤더(⚡ 만들기 옆)에 두면 1366px 에서 ■ 중단이 둘째 줄로 밀린다(v0.5.81 실측) → 완성 종류 옆으로 */}
             <label className="chk" data-testid="open-after-make" title="체크: 다 만들면 .vrew·MP4 를 바로 엽니다(MP4 는 재생됩니다 · 큐면 대본마다). 해제: 아무것도 열지 않습니다 — 자는 동안 돌릴 때" style={{ display: 'flex', alignItems: 'center', gap: 4 }}><input type="checkbox" style={{ width: 'auto' }} checked={openEachVrew} onChange={(e) => pickOpenAfterMake(e.target.checked)} />완성 후 열기</label>
-            {(outTarget === 'mp4' || outTarget === 'whiteboard') && (() => {
+            {outTarget === 'mp4' && (() => {
               const chp = (presets || []).find((q) => q.name === presetName) || null;
               const eff = uploadAfter === 'on';   // 업로드 여부는 이 체크박스 하나만 정한다(채널 설정 무관)
-              return <label className="chk" data-testid="upload-after-make" title={'체크: 다 만들면 채널의 업로드채널로 업로드합니다(공개 상태 = 채널 설정 · 기본 일부 공개 · MP4·화이트보드 MP4 만 · 큐면 대본마다). 해제: 올리지 않습니다 — 확인하고 직접 올릴 때. 업로드 여부는 이 체크박스 하나만 정합니다(이 PC 에 기억 · 채널 설정에는 올릴 채널만 고릅니다).' + (eff && chp && !chp.ytChannelId ? '\n⚠ 이 채널은 업로드채널이 정해지지 않았습니다 — ⚙ 채널편집 → 📁 폴더' : '')} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              return <label className="chk" data-testid="upload-after-make" title={'체크: 다 만들면 채널의 업로드채널로 업로드합니다(공개 상태 = 채널 설정 · 기본 일부 공개 · MP4 만 · 큐면 대본마다). 해제: 올리지 않습니다 — 확인하고 직접 올릴 때. 업로드 여부는 이 체크박스 하나만 정합니다(이 PC 에 기억 · 채널 설정에는 올릴 채널만 고릅니다).' + (eff && chp && !chp.ytChannelId ? '\n⚠ 이 채널은 업로드채널이 정해지지 않았습니다 — ⚙ 채널편집 → 📁 폴더' : '')} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <input type="checkbox" style={{ width: 'auto' }} checked={eff} onChange={(e) => { pickUploadAfter(e.target.checked); if (e.target.checked && chp && !chp.ytChannelId) setStatus('⚠ 이 채널은 업로드채널이 정해지지 않아 올리지 못합니다 — ⚙ 채널편집 → 📁 폴더 → 업로드채널'); }} />완성 후 업로드</label>;
             })()}
-            {outTarget === 'whiteboard' && (<>
-              <select title="출력 긴변(px) — 렌더 시간은 픽셀 수에 비례합니다. 1920 은 22분 편에 약 30분. 확인·튜닝 중엔 1080·640 으로 낮춰 돌리세요." value={String((wbCfg && wbCfg.capLongEdge) || 1920)} onChange={(e) => saveWbCfg({ capLongEdge: parseInt(e.target.value, 10) })}>
-                <option value="1920">1920 (최종)</option>
-                <option value="1080">1080 (빠름)</option>
-                <option value="640">640 (시험)</option>
-              </select>
-              <label className="chk" title="자막을 영상에 굽습니다(하드번) — 화이트보드는 Vrew 를 거치지 않는 최종물이라 굽지 않으면 화면에 글자가 안 보입니다. ⚠ 구우면 영상을 다시 인코딩하므로 길이에 비례해 몇 분 더 걸립니다. 꺼도 .srt 파일은 옆에 남습니다." style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <input type="checkbox" style={{ width: 'auto' }} checked={!wbCfg || wbCfg.subtitle !== false} onChange={(e) => saveWbCfg({ subtitle: e.target.checked })} />💬 자막
-              </label>
-              <button className="ghost" disabled={!loaded} title="관문 A — 장면 계획만 봅니다(그룹→장면 · 영역 수 · 예상 렌더 시간). 파이썬을 부르지 않아 즉시 뜹니다." onClick={showWhiteboardPlan}><span className="rb-ic">📋</span> <span className="rb-t">장면 계획</span></button>
-            </>)}
             {/* 🎛 작업 순서(롱폼 큐) **전체**에 묶음 단계(v0.9.39 · 로이) — 대본 머리의 같은 아이콘은 그 대본만 */}
             <span className="hdiv" />
             <button disabled={!loaded} className="combo-btn" data-testid="rb-combo-ti" title="작업 순서의 모든 대본 — 🎤 TTS 를 전부 만든 뒤 🖼 이미지 (이미 있는 것은 건너뜀)" onClick={() => runStageQueue('ttsimg')}><ComboIc ics={COMBO_TI} /></button>
@@ -6637,8 +6593,8 @@ export default function App() {
             <span className="hdiv" />
             {/* 📄 대본 보기는 리본 오른쪽 끝(■ 중단 아래)으로 옮겨 어느 메뉴에서나 보인다(로이 2026-09-26) */}
             {/* ▶ 미리보기는 대본 카드 아래 버튼 줄에 있다 — ④ 완성의 중복 버튼은 뺐다(로이 2026-09-25) */}
-            {(outTarget === 'mp4' || outTarget === 'whiteboard') && <button className="ghost" disabled={!loaded} title="이 대본의 🎬 유튜브 MP4(✏ 화이트보드면 화이트보드 MP4)를 채널에 올립니다(공개 상태 = 채널 설정 · 기본 일부 공개 · 자동 업로드를 끈 채널 · 실패 뒤 다시). 채널은 ⚙ 채널편집 → 📁 폴더 → 업로드채널에서 고릅니다." onClick={runYtUpload}><span className="rb-ic">⬆</span> <span className="rb-t">업로드</span></button>}
-            <button className="ghost" disabled={!loaded} data-testid="open-out-folder" title={outTarget === 'mp4' ? '🎬 유튜브 MP4 가 저장되는 폴더(채널 「저장 폴더」)를 엽니다' : outTarget === 'whiteboard' ? '✏ 화이트보드 MP4 폴더를 엽니다' : '.vrew 가 저장되는 대본 폴더를 엽니다'} onClick={() => api.openFolder({ target: outTarget, presetName: presetName || null })}><span className="rb-ic">📁</span> <span className="rb-t">출력폴더</span></button>
+            {outTarget === 'mp4' && <button className="ghost" disabled={!loaded} title="이 대본의 🎬 유튜브 MP4 를 채널에 올립니다(공개 상태 = 채널 설정 · 기본 일부 공개 · 자동 업로드를 끈 채널 · 실패 뒤 다시). 채널은 ⚙ 채널편집 → 📁 폴더 → 업로드채널에서 고릅니다." onClick={runYtUpload}><span className="rb-ic">⬆</span> <span className="rb-t">업로드</span></button>}
+            <button className="ghost" disabled={!loaded} data-testid="open-out-folder" title={outTarget === 'mp4' ? '🎬 유튜브 MP4 가 저장되는 폴더(채널 「저장 폴더」)를 엽니다' : '.vrew 가 저장되는 대본 폴더를 엽니다'} onClick={() => api.openFolder({ target: outTarget, presetName: presetName || null })}><span className="rb-ic">📁</span> <span className="rb-t">출력폴더</span></button>
           </span>
               <span className="hgroup rb-extra" id="capbar">
         <button className="ghost" disabled={!loaded || prog.ttsD === 0}
@@ -7450,7 +7406,7 @@ export default function App() {
           )}
           {!noProduction && (<>
             {(() => { const qc = (queue && queue.longform ? queue.longform.items.length : 0); return (<>
-              <button className="cta" disabled={qc < 1} title={`${qc > 1 ? `큐 ${qc}개 대본을 순서대로` : '이 대본을'} 음성 → 이미지 → 비디오 → 「④ 완성」에서 고른 형태(.vrew / ✏ 화이트보드 MP4 / 🎬 유튜브 MP4)까지 만듭니다. 이미 만든 것은 건너뜁니다(이어받기) — 음성·이미지가 다 있으면 .vrew·MP4 만 다시 나옵니다.`} onClick={runMakeOrBatch}>⚡ 만들기{qc > 1 ? ` (${qc})` : ''}</button>
+              <button className="cta" disabled={qc < 1} title={`${qc > 1 ? `큐 ${qc}개 대본을 순서대로` : '이 대본을'} 음성 → 이미지 → 비디오 → 「④ 완성」에서 고른 형태(.vrew / 🎬 유튜브 MP4)까지 만듭니다. 이미 만든 것은 건너뜁니다(이어받기) — 음성·이미지가 다 있으면 .vrew·MP4 만 다시 나옵니다.`} onClick={runMakeOrBatch}>⚡ 만들기{qc > 1 ? ` (${qc})` : ''}</button>
             </>); })()}
             {queueBusy && (
               <button className={'ghost stop-after' + (stopAfter ? ' armed' : '')} data-testid="stop-after-btn"
@@ -7812,7 +7768,7 @@ export default function App() {
               <option value="start">문장 맨 앞</option><option value="end">문장 맨 끝</option></select></label>
             <label>길이 <input type="range" data-testid="wp-sec" min="0.1" max="5" step="0.1" value={wpPanel.sec} onChange={(e) => setWpPanel({ ...wpPanel, sec: Number(e.target.value) })} /><span className="zr-v" data-testid="wp-v">{wpPanel.sec}초</span></label>
             {!wpPanel.hasWord && <span className="meta">문장 가운데에 넣으려면 ② 칸에서 <b>단어(칩)를 먼저 고른 뒤</b> 단어 곁 ⏸ 단추를 누르세요(채널 「단어 자리 맞추기」를 켠 한국어 문장)</span>}
-            <span className="meta">문장 <b>소리 안</b>에 무음이 끼고 글(자막 글자)은 그대로입니다 — 자막 줄 시각은 쉼만큼 늘어납니다 · 새 음성 파일이 만들어지고 원본은 그대로(Ctrl+Z) · 쉼 줄이기가 이 무음을 줄이지 않습니다 · 화이트보드 MP4 에는 적용되지 않습니다</span>
+            <span className="meta">문장 <b>소리 안</b>에 무음이 끼고 글(자막 글자)은 그대로입니다 — 자막 줄 시각은 쉼만큼 늘어납니다 · 새 음성 파일이 만들어지고 원본은 그대로(Ctrl+Z) · 쉼 줄이기가 이 무음을 줄이지 않습니다</span>
             <div className="zr-btns"><button data-testid="wp-run" disabled={wpPanel.busy} onClick={wordPauseRun}>넣기</button><button className="ghost" data-testid="wp-close" onClick={() => setWpPanel(null)}>닫기</button></div>
           </div>}
           {padPanel && <div className="vr-menu-bg" onMouseDown={() => setPadPanel(null)} />}
@@ -7820,7 +7776,7 @@ export default function App() {
             <b>▭ 빈 클립 삽입 · 컷{padPanel.num} 뒤</b>
             <span className="meta" data-testid="pad-cur">{padPanel.cur > 0 ? `지금 이 클립 뒤에 빈 클립 ${padPanel.cur}초가 있습니다 — 넣으면 더해집니다` : '지금은 이 클립 뒤에 빈 클립이 없습니다'}</span>
             <label>길이 <input type="range" data-testid="pad-sec" min={SCards.PAD.min} max={SCards.PAD.max} step={SCards.PAD.step} value={padPanel.sec} onChange={(e) => setPadPanel({ ...padPanel, sec: Number(e.target.value) })} /><span className="zr-v" data-testid="pad-v">{padPanel.sec}초</span></label>
-            <span className="meta">이 클립 음성 <b>뒤에 무음</b>이 들어가고 그림은 그대로 이어집니다(자막은 쉼 동안 없습니다) — 고른 클립이 여럿이면 맨 뒤 클립 뒤에 넣습니다 · 클립 앞에는 넣지 않습니다(앞 클립 뒤에 넣으세요) · 화이트보드 MP4 에는 적용되지 않습니다</span>
+            <span className="meta">이 클립 음성 <b>뒤에 무음</b>이 들어가고 그림은 그대로 이어집니다(자막은 쉼 동안 없습니다) — 고른 클립이 여럿이면 맨 뒤 클립 뒤에 넣습니다 · 클립 앞에는 넣지 않습니다(앞 클립 뒤에 넣으세요)</span>
             <div className="zr-btns"><button data-testid="pad-run" disabled={padPanel.busy || !padPanel.sound} onClick={() => padApply('add', padPanel.sec)}>넣기(더하기)</button><button className="ghost" data-testid="pad-clear" disabled={padPanel.busy || !(padPanel.cur > 0)} onClick={() => padApply('set', 0)}>빈 클립 지우기</button><button className="ghost" data-testid="pad-close" onClick={() => setPadPanel(null)}>닫기</button></div>
           </div>}
           {textIns && <div className="vr-menu-bg" onMouseDown={() => setTextIns(null)} />}
@@ -7833,7 +7789,7 @@ export default function App() {
             <label><input type="checkbox" data-testid="text-bold" checked={textIns.o.bold} onChange={(e) => setTextIns({ ...textIns, o: { ...textIns.o, bold: e.target.checked } })} /> 굵게</label>
             <label><input type="checkbox" data-testid="text-box" checked={!!textIns.o.box} onChange={(e) => setTextIns({ ...textIns, o: { ...textIns.o, box: e.target.checked ? 'rgba(20,20,20,0.78)' : '' } })} /> 어두운 상자</label>
             <canvas ref={textCvRef} data-testid="text-preview" style={{ width: '100%', background: 'repeating-conic-gradient(var(--bg-555555,#555) 0 25%, var(--bg-777777,#777) 0 50%) 0 0/16px 16px', borderRadius: 6 }} />
-            <span className="meta">글은 투명 그림 한 장으로 만들어 고른 클립 구간 <b>위층</b>에 넣습니다(➕ 삽입과 같은 그림 · 범위·순서·지우기도 같음) — 넣은 뒤 ① 칸에서 끌어 자리·크기를 바꿀 수 있고, 글을 고치려면 지우고 다시 넣습니다 · 화이트보드 MP4 에는 들어가지 않습니다</span>
+            <span className="meta">글은 투명 그림 한 장으로 만들어 고른 클립 구간 <b>위층</b>에 넣습니다(➕ 삽입과 같은 그림 · 범위·순서·지우기도 같음) — 넣은 뒤 ① 칸에서 끌어 자리·크기를 바꿀 수 있고, 글을 고치려면 지우고 다시 넣습니다</span>
             <div className="zr-btns"><button data-testid="text-run" disabled={textIns.busy || !textIns.o.text.trim()} onClick={textInsRun}>넣기</button><button className="ghost" data-testid="text-close" onClick={() => setTextIns(null)}>닫기</button></div>
           </div>}
           {aiProof && <div className="vr-menu-bg" onMouseDown={() => setAiProof(null)} />}
@@ -7863,21 +7819,21 @@ export default function App() {
             <b>◐ 화면 전환 · {trPanel.gs.map((g) => 'G' + g).join(' ')}</b>
             <label>종류 <select data-testid="tr-type" value={trPanel.type} onChange={(e) => transChange(e.target.value, trPanel.sec)}><option value="">없음(컷)</option>{CEff.TRANS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select></label>
             <label>길이 <input type="range" data-testid="tr-sec" min={CEff.TRANS_SEC.min} max={CEff.TRANS_SEC.max} step={CEff.TRANS_SEC.step} value={trPanel.sec} disabled={!trPanel.type} onChange={(e) => transChange(trPanel.type, Number(e.target.value))} /><span className="zr-v" data-testid="tr-v">{trPanel.sec}초</span></label>
-            <span className="meta">🎬 이 그룹의 그림이 <b>앞 그림에서 바뀌는 자리</b>에 들어갑니다(경계 앞뒤로 겹쳐 섞음 — 길이·음성·자막 시간은 그대로) · 유튜브 <b>MP4 에만</b> 들어갑니다(.vrew 는 전환을 담지 못합니다) · 앞뒤 둘 다 그림 한 장(영상·겹친 그림 제외)이고 서로 다른 그림일 때만 · 화이트보드 MP4 에는 적용되지 않습니다 · 미리보기 화면에는 보이지 않습니다</span>
+            <span className="meta">🎬 이 그룹의 그림이 <b>앞 그림에서 바뀌는 자리</b>에 들어갑니다(경계 앞뒤로 겹쳐 섞음 — 길이·음성·자막 시간은 그대로) · 유튜브 <b>MP4 에만</b> 들어갑니다(.vrew 는 전환을 담지 못합니다) · 앞뒤 둘 다 그림 한 장(영상·겹친 그림 제외)이고 서로 다른 그림일 때만 · 미리보기 화면에는 보이지 않습니다</span>
             <div className="zr-btns"><button data-testid="tr-close" onClick={() => setTrPanel(null)}>닫기</button></div>
           </div>}
           {dnPanel && <div className="vr-menu-bg" onMouseDown={() => setDnPanel(null)} />}
           {dnPanel && <div className="vr-menu zr-panel dn-panel" data-testid="dn-panel" onMouseDown={(e) => e.stopPropagation()}>
             <b>🔇 노이즈 줄이기 · 문장 {dnPanel.n}개</b>
             <div className="dn-levels">{CEff.DENOISE.map((d) => <button key={d.id} className={'ghost' + (dnPanel.level === d.id ? ' on' : '')} data-testid={'dn-' + d.id} onClick={() => denoiseSet(d.id)}>{d.label}</button>)}</div>
-            <span className="meta">기본 노이즈 억제(ffmpeg afftdn)를 .vrew·MP4 를 만들 때 문장 소리에 구워 넣습니다 — 원본 음성은 그대로 · <b>AI 노이즈 제거가 아니라서</b> 일정한 잡음(바람·히스·험)에 효과가 있고 심한 잡음·소리가 섞인 잡음에는 한계가 있습니다 · 강할수록 목소리도 조금 먹먹해질 수 있습니다 · 화이트보드 MP4 에는 적용되지 않습니다</span>
+            <span className="meta">기본 노이즈 억제(ffmpeg afftdn)를 .vrew·MP4 를 만들 때 문장 소리에 구워 넣습니다 — 원본 음성은 그대로 · <b>AI 노이즈 제거가 아니라서</b> 일정한 잡음(바람·히스·험)에 효과가 있고 심한 잡음·소리가 섞인 잡음에는 한계가 있습니다 · 강할수록 목소리도 조금 먹먹해질 수 있습니다</span>
             <div className="zr-btns"><button data-testid="dn-close" onClick={() => setDnPanel(null)}>닫기</button></div>
           </div>}
           {volPanel && <div className="vr-menu-bg" onMouseDown={() => setVolPanel(null)} />}
           {volPanel && <div className="vr-menu zr-panel vol-panel" data-testid="vol-panel" onMouseDown={(e) => e.stopPropagation()}>
             <b>🔉 볼륨 조절 · 문장 {volPanel.n}개</b>
             <label>볼륨 <input type="range" data-testid="vol-range" min={CEff.VOL.min * 100} max={CEff.VOL.max * 100} step={CEff.VOL.step * 100} value={volPanel.pct} onChange={(e) => volChange(Number(e.target.value))} /><span className="zr-v" data-testid="vol-v">{volPanel.pct}%</span></label>
-            <span className="meta">100% = 원래 음량 · 0% = 무음 · 100% 를 넘기면 소리가 찌그러지지 않는 만큼만 커집니다(넘치는 부분은 자동으로 깎고 만들 때 알립니다 — 압축·리미터는 쓰지 않습니다) · 음량은 .vrew·MP4 를 만들 때 문장 음성에 구워집니다 · 이 화면 재생은 100% 까지만 들립니다 · 그룹 영상 소리·배경음악·삽입 오디오는 대상이 아닙니다 · 화이트보드 MP4 에는 적용되지 않습니다</span>
+            <span className="meta">100% = 원래 음량 · 0% = 무음 · 100% 를 넘기면 소리가 찌그러지지 않는 만큼만 커집니다(넘치는 부분은 자동으로 깎고 만들 때 알립니다 — 압축·리미터는 쓰지 않습니다) · 음량은 .vrew·MP4 를 만들 때 문장 음성에 구워집니다 · 이 화면 재생은 100% 까지만 들립니다 · 그룹 영상 소리·배경음악·삽입 오디오는 대상이 아닙니다</span>
             <div className="zr-btns"><button className="ghost" data-testid="vol-reset" onClick={() => volChange(100)}>100% 로</button><button data-testid="vol-close" onClick={() => setVolPanel(null)}>닫기</button></div>
           </div>}
           {flPanel && <div className="vr-menu-bg" onMouseDown={() => setFlPanel(null)} />}
@@ -7888,7 +7844,7 @@ export default function App() {
               {CEff.FILTERS.map((f) => <button key={f.id} className={'fl-item' + (flPanel.id === f.id ? ' on' : '')} data-testid={'fl-' + f.id} style={{ filter: CEff.cssFilter(f.id) }} onClick={() => pickFilter(f.id)}>{f.label}</button>)}
             </div>
             {flPanel.video && <span className="meta">🎞 영상 그룹은 .vrew·MP4 를 만들 때 다시 인코딩해 입힙니다(시간이 조금 더 걸립니다)</span>}
-            <span className="meta">원본 그림은 그대로 두고 필터를 입힌 사본을 만들어 .vrew·MP4 에 씁니다 · Vrew 에서 열면 필터가 이미 입혀진 그림으로 보입니다(Vrew 쪽에서 끌 수 없음) · 배경색·확대·회전과 함께 쓸 수 있습니다 · 화이트보드 MP4 에는 적용되지 않습니다</span>
+            <span className="meta">원본 그림은 그대로 두고 필터를 입힌 사본을 만들어 .vrew·MP4 에 씁니다 · Vrew 에서 열면 필터가 이미 입혀진 그림으로 보입니다(Vrew 쪽에서 끌 수 없음) · 배경색·확대·회전과 함께 쓸 수 있습니다</span>
             <div className="zr-btns"><button data-testid="fl-close" onClick={() => setFlPanel(null)}>닫기</button></div>
           </div>}
           {bgPanel && <div className="vr-menu-bg" onMouseDown={() => setBgPanel(null)} />}
@@ -7898,7 +7854,7 @@ export default function App() {
             <div className="bg-swatches">{['#000000', '#ffffff', '#1f2937', '#0b3d2e', '#7c2d12', '#3b0764'].map((c) => <button key={c} className="bg-sw" data-testid="bg-sw" title={c} style={{ background: c }} onClick={() => bgChange(c)} />)}</div>
             {bgPanel.boxed && <span className="meta" data-testid="bg-note-box">⚠ 이 그림은 ① 칸에서 직접 옮기고 줄인 자리가 있어 배경색이 쓰이지 않습니다(자리 원래대로를 하면 쓰입니다)</span>}
             {bgPanel.video && <span className="meta">🎞 영상 그룹은 화면에 꽉 차지 않는 영상(맞추기·가로↔세로)만 띠에 색이 보이고, 만들 때 다시 인코딩해 입힙니다</span>}
-            <span className="meta">맞추기(레터박스)로 생기는 위아래·좌우 띠와 투명한 PNG 의 투명한 부분에 칠합니다 · 꽉 채우기면 보이지 않습니다 · 켄번스·확대·회전과 함께 움직입니다 · 화이트보드 MP4 에는 적용되지 않습니다</span>
+            <span className="meta">맞추기(레터박스)로 생기는 위아래·좌우 띠와 투명한 PNG 의 투명한 부분에 칠합니다 · 꽉 채우기면 보이지 않습니다 · 켄번스·확대·회전과 함께 움직입니다</span>
             <div className="zr-btns"><button className="ghost" data-testid="bg-clear" onClick={() => bgChange('')}>없음(기본 검정)</button><button data-testid="bg-close" onClick={() => setBgPanel(null)}>닫기</button></div>
           </div>}
           {zrPanel && <div className="vr-menu-bg" onMouseDown={() => setZrPanel(null)} />}
@@ -7906,7 +7862,7 @@ export default function App() {
             <b>⤢ 확대 및 회전 · {zrPanel.gs.map((g) => 'G' + g).join(' ')}</b>
             <label>확대 <input type="range" data-testid="zr-zoom" min={CEff.ZOOM.min} max={CEff.ZOOM.max} step={CEff.ZOOM.step} value={zrPanel.zoom} onChange={(e) => zrChange({ zoom: Number(e.target.value) })} /><span className="zr-v" data-testid="zr-zoom-v">{zrPanel.zoom}%</span></label>
             <label>회전 <input type="range" data-testid="zr-rot" min={CEff.ROT.min} max={CEff.ROT.max} step={CEff.ROT.step} value={zrPanel.rot} onChange={(e) => zrChange({ rot: Number(e.target.value) })} /><span className="zr-v" data-testid="zr-rot-v">{zrPanel.rot}°</span></label>
-            <span className="meta">그림 가운데를 기준으로 합니다 · ① 칸에서 끌어 옮긴 자리는 그 자리 가운데 기준 · 회전하면 켄번스는 꺼집니다 · 화이트보드 MP4 에는 적용되지 않습니다</span>
+            <span className="meta">그림 가운데를 기준으로 합니다 · ① 칸에서 끌어 옮긴 자리는 그 자리 가운데 기준 · 회전하면 켄번스는 꺼집니다</span>
             <div className="zr-btns"><button className="ghost" data-testid="zr-reset" onClick={() => zrChange({ zoom: 100, rot: 0 })}>초기화</button><button data-testid="zr-close" onClick={() => setZrPanel(null)}>닫기</button></div>
           </div>}
           {markerList && <div className="vr-menu-bg" onMouseDown={() => setMarkerList(null)} />}
@@ -8482,7 +8438,6 @@ export default function App() {
                       <select value={normOutTargetUi(ch.outTarget)}
                         onChange={(e) => setCh({ ...ch, outTarget: e.target.value })}>
                         <option value="vrew">.vrew (Vrew)</option>
-                        {feat('whiteboard') && <option value="whiteboard">✏ 화이트보드 MP4</option>}
                         <option value="mp4">🎬 유튜브 MP4</option>
                       </select></div>
                   </div>
@@ -8520,69 +8475,16 @@ export default function App() {
                       <Hint>영상이 있는 그룹에서 내레이션과 영상 자체의 소리(음악·효과음·대사)를 어떻게 낼지 정합니다. 영상 소리를 고르면 소리를 켤 수 있는 AI 영상은 만들 때 소리를 켭니다(요금이 더 들 수 있음). 영상에 소리가 없으면 내레이션을 그대로 씁니다. 그룹마다 ② 그룹 메뉴 「🔊 볼륨」에서 따로 바꿀 수 있습니다.</Hint></div>
                   );
                 })()}
-                {/* 💬 화이트보드 자막 — 굽는 자막의 모양. 켜고 끄는 스위치는 헤더 ④ 완성의 「💬 자막」이다. */}
-                <div className="subhead">💬 화이트보드 자막 (구워 넣는 글자)</div>
-                {/* 다섯 칸을 한 줄에(v0.6.82 — 탭 높이를 다른 탭과 맞춘다). 값·저장 키는 그대로 wbSub.{sizePct,marginPct,pos,font,bold} */}
-                <div className="eqgrid" style={{ '--n': 5 }}>
-                  <div className="col">
-                    <div className="crow stack"><span className="l">글자 크기</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <input type="number" min="1" max="20" step="0.1" style={{ width: 56 }}
-                          value={(ch.wbSub && ch.wbSub.sizePct) != null ? ch.wbSub.sizePct : WB_SUB_DEFAULT.sizePct}
-                          onChange={(e) => setCh({ ...ch, wbSub: { ...(ch.wbSub || WB_SUB_DEFAULT), sizePct: e.target.value } })} />
-                        <span className="meta">%</span>
-                      </span>
-                      <span className="meta" title="1080 세로 기준 픽셀로 환산한 값">{Math.round(1080 * (Number((ch.wbSub && ch.wbSub.sizePct) ?? WB_SUB_DEFAULT.sizePct) || WB_SUB_DEFAULT.sizePct) / 100)}px</span></div>
-                  </div>
-                  <div className="col">
-                    <div className="crow stack"><span className="l">가장자리 여백</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <input type="number" min="0" max="45" step="0.5" style={{ width: 56 }}
-                          value={(ch.wbSub && ch.wbSub.marginPct) != null ? ch.wbSub.marginPct : WB_SUB_DEFAULT.marginPct}
-                          onChange={(e) => setCh({ ...ch, wbSub: { ...(ch.wbSub || WB_SUB_DEFAULT), marginPct: e.target.value } })} />
-                        <span className="meta">%</span>
-                      </span>
-                      <span className="meta" title="위치가 가운데일 땐 무시합니다">가운데면 무시</span></div>
-                  </div>
-                  <div className="col">
-                    <div className="crow stack"><span className="l">위치</span>
-                      <select value={(ch.wbSub && ch.wbSub.pos) || WB_SUB_DEFAULT.pos}
-                        onChange={(e) => setCh({ ...ch, wbSub: { ...(ch.wbSub || WB_SUB_DEFAULT), pos: e.target.value } })}>
-                        {WB_SUB_POS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                      </select></div>
-                  </div>
-                  <div className="col">
-                    <div className="crow stack"><span className="l">폰트</span>
-                      <select value={(ch.wbSub && ch.wbSub.font) || WB_SUB_DEFAULT.font}
-                        onChange={(e) => setCh({ ...ch, wbSub: { ...(ch.wbSub || WB_SUB_DEFAULT), font: e.target.value } })}>
-                        {WB_SUB_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
-                      </select></div>
-                  </div>
-                  <div className="col">
-                    <div className="crow stack"><span className="l">굵게</span>
-                      <input type="checkbox" style={{ width: 'auto', alignSelf: 'flex-start' }} checked={!(ch.wbSub && ch.wbSub.bold === false)}
-                        onChange={(e) => setCh({ ...ch, wbSub: { ...(ch.wbSub || WB_SUB_DEFAULT), bold: e.target.checked } })} /></div>
-                  </div>
-                </div>
-                <Hint>글자는 <b>검정 + 흰 외곽선</b>입니다(화이트보드 종이색이 미색이라 흰 글자는 안 보입니다). 자막을 <b>구울지 말지</b>는 헤더 「④ 완성」의 <b>💬 자막</b> 체크박스가 정합니다 — 끄면 영상에 글자가 안 들어가고 <b>.srt 파일만</b> 옆에 남습니다.</Hint>
               </div>)}
 
               {chTab === 'folder' && (<div className="foldertab">
                 <div className="fsec">📂 저장 폴더</div>
                 <div className="frow"><label>{ch.startMode === 'remotion' ? 'TSV 폴더' : '대본'}</label><input placeholder={ch.startMode === 'remotion' ? 'TSV(.tsv) 폴더' : '대본(.md) 폴더'} value={ch.scriptFolder} onChange={(e) => setCh({ ...ch, scriptFolder: e.target.value })} /><button className="ghost" style={{ flex: '0 0 auto' }} onClick={pickScript}>찾기</button></div>
                 {/* 🎬 리모션은 .vrew 를 만들지 않는다 — 나가는 것이 mp3 뿐이라 라벨을 바꿔 오해를 줄인다. */}
-                <div className="frow"><label>{ch.startMode === 'remotion' ? 'MP3 출력' : 'Vrew출력'}</label><input placeholder={ch.startMode === 'remotion' ? 'mp3 를 떨어뜨릴 폴더' : '롱폼 .vrew 출력 폴더'} value={ch.outLong} onChange={(e) => setCh({ ...ch, outLong: e.target.value })} /><button className="ghost" style={{ flex: '0 0 auto' }} onClick={pickOutLong}>찾기</button></div>
-                {/* ✏ 화이트보드 완성물(MP4 + 자막)이 떨어질 폴더 — 비우면 윈도우 「다운로드」 폴더.
-                    ⚠ 장면·중간 파일은 여기가 아니라 작업 폴더(롱폼 출력/대본이름/whiteboard-N)에 남는다. */}
-                {ch.startMode !== 'remotion' && (
-                  <div className="frow"><label>화이트보드</label>
-                    <input placeholder="✏ 화이트보드 MP4 와 자막(.srt)을 떨어뜨릴 폴더 — 기본값은 윈도우 「다운로드」 폴더입니다" value={ch.outWhiteboard || ''}
-                      onChange={(e) => setCh({ ...ch, outWhiteboard: e.target.value })} />
-                    <button className="ghost" style={{ flex: '0 0 auto' }} onClick={pickOutWhiteboard}>찾기</button></div>
-                )}
+                <div className="frow"><label>{ch.startMode === 'remotion' ? 'MP3 출력' : 'Vrew출력'}</label><input placeholder={ch.startMode === 'remotion' ? 'mp3 를 떨어뜨릴 폴더' : `비우면 ${appFolders.outDef || '다운로드\\프라이밍 롱폼'} — 그림·음성·.vrew 가 대본 이름 폴더에 저장됩니다`} value={ch.outLong} onChange={(e) => setCh({ ...ch, outLong: e.target.value })} /><button className="ghost" style={{ flex: '0 0 auto' }} onClick={pickOutLong}>찾기</button></div>
                 {ch.startMode !== 'remotion' && (
                   <div className="frow"><label>MP4</label>
-                    <input placeholder="🎬 유튜브 MP4(④ 완성 → 🎬 유튜브 MP4)가 떨어질 폴더 — 기본값은 윈도우 「다운로드」 폴더입니다" value={ch.outUpload || ''}
+                    <input placeholder={`비우면 ${appFolders.outDef || '다운로드\\프라이밍 롱폼'} — 🎬 유튜브 MP4 가 저장됩니다`} value={ch.outUpload || ''}
                       onChange={(e) => setCh({ ...ch, outUpload: e.target.value })} />
                     <button className="ghost" style={{ flex: '0 0 auto' }} onClick={pickOutUpload}>찾기</button></div>
                 )}
@@ -8599,7 +8501,7 @@ export default function App() {
                           {((ytSt && ytSt.channels) || []).map((c) => <option key={c.id} value={c.id}>{c.title}{c.broken || c.needsReconnect ? ' (⚠ 다시 연결)' : ''}</option>)}
                           {ch.ytChannelId && !((ytSt && ytSt.channels) || []).some((c) => c.id === ch.ytChannelId) && <option value={ch.ytChannelId}>⚠ 이 PC 에서 연결 안 된 채널</option>}
                         </select>
-                        <Hint>🎬 유튜브 MP4 · ✏ 화이트보드 MP4 를 만들면 고른 채널에 옆 칸에서 고른 공개 상태(기본 <b>일부 공개</b>)로 올립니다(무음 화이트보드는 올리지 않습니다). 제목·설명·태그는 패키징 파일에서, 설명 끝에 ⏱ 챕터를 붙이고 「AI 합성 콘텐츠」를 표시합니다. 올릴지 말지는 헤더 「④ 완성 → 완성 후 업로드」가 정합니다. 채널 연결은 ⚙ 설정 → 📺 채널 연결.</Hint>
+                        <Hint>🎬 유튜브 MP4 를 만들면 고른 채널에 옆 칸에서 고른 공개 상태(기본 <b>일부 공개</b>)로 올립니다. 제목·설명·태그는 패키징 파일에서, 설명 끝에 ⏱ 챕터를 붙이고 「AI 합성 콘텐츠」를 표시합니다. 올릴지 말지는 헤더 「④ 완성 → 완성 후 업로드」가 정합니다. 채널 연결은 ⚙ 설정 → 📺 채널 연결.</Hint>
                         <select data-testid="ch-yt-privacy" value={ch.ytPrivacy === 'private' ? 'private' : 'unlisted'} onChange={(e) => setCh({ ...ch, ytPrivacy: e.target.value })}>
                           <option value="unlisted">👁 일부 공개로 올리기</option>
                           <option value="private">🔒 비공개로 올리기</option>
@@ -9033,7 +8935,7 @@ export default function App() {
 
             {settingsTab === 'yt' && (<div>
               <Hint>
-                🎬 유튜브 MP4 · ✏ 화이트보드 MP4 를 만들면 채널에 <b>일부 공개</b>(채널 편집에서 비공개로 바꿀 수 있음 · ⏰ 예약을 켜면 비공개 + 예약 공개)로 올립니다 — 제목·설명·태그(패키징 파일) · ⏱ 챕터 · <b>AI 합성 콘텐츠 표시</b>까지.
+                🎬 유튜브 MP4 를 만들면 채널에 <b>일부 공개</b>(채널 편집에서 비공개로 바꿀 수 있음 · ⏰ 예약을 켜면 비공개 + 예약 공개)로 올립니다 — 제목·설명·태그(패키징 파일) · ⏱ 챕터 · <b>AI 합성 콘텐츠 표시</b>까지.
                 올린 뒤 <b>썸네일·재생목록</b>은 앱이 넣고, 채널 편집에서 <b>⏰ 예약</b>을 켜면 공개 시각도 함께 보냅니다. 고정댓글·종료화면은 Studio 에서 하세요. 연결 정보는 <b>이 PC 에만</b> 암호화돼 저장됩니다(PC·계정마다 따로 연결).
               </Hint>
               {ytSt && !ytSt.available && <Hint>⚠ 이 PC 에서는 OS 암호화(safeStorage)를 쓸 수 없어 유튜브 연결을 저장할 수 없습니다.</Hint>}

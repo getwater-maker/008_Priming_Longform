@@ -22,7 +22,7 @@ ok(/'status', '--porcelain'/.test(DS) && /커밋 안 된 것/.test(DS) && /--all
 ok(!/--publish', 'always'/.test(DS) && /'--publish', 'never'/.test(DS), 'dist-studio: 게시하지 않는다');
 const DM = fs.readFileSync(path.join(ROOT, 'scripts', 'dist-member.js'), 'utf8');
 ok(/cfg\.files = \[\.\.\.memberFiles, 'node_modules\/\*\*\/\*'\]/.test(DM), '판매판도 허용 목록(변함없음)');
-for (const g of ['!.claude/**', '!lora-dataset-clean/**', '!_*/**', '!video/**', '!*.vrew']) ok(pkg.build.files.includes(g), 'build.files 두 번째 방어: ' + g);
+for (const g of ['!.claude/**', '!_*/**', '!video/**', '!*.vrew']) ok(pkg.build.files.includes(g), 'build.files 두 번째 방어: ' + g);
 
 // 📁 설치 위치 = Programs\Priming_Longform(v1.0.79) — 이미 깔린 PC 도 옮기려면 initMultiUser 뒤(customInit)에서 덮어써야 한다
 const NSH = fs.readFileSync(path.join(ROOT, 'scripts', 'installer.nsh'), 'utf8');
@@ -41,7 +41,7 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'gen-manifest.js'), '--out', out], { cwd: ROOT, stdio: 'pipe' });
   const files = Object.keys(JSON.parse(fs.readFileSync(out, 'utf8')).files);
   const tops = new Set(files.map((f) => f.split('/')[0]));
-  const bad = [...tops].filter((t) => /^(\.claude|lora-dataset|_|video$|test$|dist$|output$|node_modules$)/.test(t) || /\.vrew$/i.test(t));
+  const bad = [...tops].filter((t) => /^(\.claude|_|video$|test$|dist$|output$|node_modules$)/.test(t) || /\.vrew$/i.test(t));
   ok(files.length > 100 && bad.length === 0, `허용 목록 ${files.length}개 · 맨 위 ${tops.size}개 — 작업 폴더 섞임 ${bad.length ? bad.join(',') : '없음'}`);
   ok(files.includes('main.js') && files.includes('bootstrap.js') && files.some((f) => f.startsWith('renderer/dist/')), '허용 목록에 main.js · bootstrap.js · renderer/dist');
   ok(!files.some((f) => /^assets\/fonts\/book\/(?!(NotoSerifKR-|HanjaSerif-|CrimsonText-))/.test(f)), '허용 목록에 부크크·라이선스 제외 책 글꼴 없음');

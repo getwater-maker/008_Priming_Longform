@@ -53,7 +53,7 @@
 
 ## 1. 프로젝트 한 줄
 
-**롱폼(16:9) 대본(.md) → TTS·이미지·(선택)비디오 → Vrew 4.0.1 `.vrew` / 유튜브 MP4 / 화이트보드 MP4** 를 만드는 Electron 앱 + **출판(POD) PDF·ePub** + **리모션(TSV → 음성·그림)**.
+**롱폼(16:9) 대본(.md) → TTS·이미지·(선택)비디오 → Vrew 4.0.1 `.vrew` / 유튜브 MP4** 를 만드는 Electron 앱 + **출판(POD) PDF·ePub** + **리모션(TSV → 음성·그림)**.
 - 모드: **롱폼 · 🎬 리모션 · 📖 출판** 셋. 쇼츠·플리·ACE-Step 생성은 2026-08-22 **제거**(옛 기록은 작업노트 — 따라 하지 말 것). 🎵 배경음악은 「내 음악 파일」 방식으로만 있다.
 - PC: **메인 PC**(RTX 3060 12GB · OmniVoice·ComfyUI 서버 보유) + **아내 PC**(GPU 없음 · 원격으로 메인 PC 서버 사용). 주소는 IP 대신 컴퓨터 이름 `DESKTOP-CBQLOLJ`(DHCP 로 IP 가 바뀐 사고가 있다) 또는 Tailscale `desktop-cbqlolj`.
 - 사용자(로이)는 비전문가. 설정 파일을 손으로 만지게 하지 말고 앱 UI 로 해결한다.
@@ -92,7 +92,7 @@
 | TTS | `tts/tts-manager.js`(싱글톤) · `tts/providers/omnivoice-provider.js` · `tts/text-pronouncer.js`(🔑 `processForTTS` = TTS 텍스트 가공 유일한 문) · `tts/preset-store.js`(채널) · `core/tts-cache.js` · `core/audio-normalize.js` · `tts/asr-client.js`(STT) | [TTS](docs/규칙/TTS.md) · 채널·목소리 분류 → [채널설정](docs/규칙/채널설정.md) · ja/vi → [다국어](docs/규칙/다국어.md) |
 | 이미지 | `core/comfy-image.js` · `core/comfy-models.js`(모델 자동 대체) · `core/comfy-perf.js` · `core/kie-models.js`·`core/kie-api.js`(☁ AI 이미지·영상) · `core/style-store.js` · `core/media-cache.js` | Gemini → [나노바나나](docs/규칙/나노바나나.md) · 스타일 → [채널설정](docs/규칙/채널설정.md) |
 | 비디오 | `core/comfy-video.js` · `core/video-fit.js` · `core/upscaler.js` | [비디오엔진](docs/규칙/비디오엔진.md) |
-| 출력 | `vrew/vrew-builder.js`(.vrew) · `core/vrew-render.js`(.vrew → MP4) · `core/whiteboard-*.js` + `whiteboard/`(벤더링) · `core/youtube-upload.js`·`yt-packaging.js`·`yt-chapters.js` | youtube-*·yt-* → [유튜브업로드](docs/규칙/유튜브업로드.md) |
+| 출력 | `vrew/vrew-builder.js`(.vrew) · `core/vrew-render.js`(.vrew → MP4) · `core/youtube-upload.js`·`yt-packaging.js`·`yt-chapters.js` | youtube-*·yt-* → [유튜브업로드](docs/규칙/유튜브업로드.md) |
 | 리모션 | `core/tsv-tts.js` · `core/tsv-images.js` · `core/audio-trim.js` · `renderer/src/RemotionView.jsx` | [출판](docs/규칙/출판.md) |
 | 출판 | `core/book/*`(parser·html-builder·pdf-builder·epub-builder·spine-calc·isbn-barcode) · `renderer/src/BookView.jsx` | [출판](docs/규칙/출판.md) |
 | 받기·STT | `core/media-download.js`(yt-dlp) · `core/merge-assets.js`(통합본 이어받기) · `core/vrew-audio.js`(Vrew 음성 가져오기) | — |
@@ -102,6 +102,7 @@
 
 ## 4. 폴더 · 설정 위치
 
+- 📁 **채널에 저장 폴더가 없으면 결과물은 `다운로드\프라이밍 롱폼\<대본이름>\`, 완성 MP4 는 `다운로드\프라이밍 롱폼\`** — `core/default-out` 한 곳(main `defaultOutBase()` · 채널 편집 📁 폴더 탭에서 바꾼다 · v1.0.94) — ⛔ 결과물을 설치 폴더(`__dirname`) 안에 저장하지 않는다(프로그램을 다시 깔면 지워진다) · ⛔ 빈 칸에 기본 폴더를 값으로 채워 저장하지 않는다(안내 글자로만) · 시험은 임시 폴더로 · `test:defaultout`.
 - 출력: `<채널 출력폴더>/<대본이름>/` 아래 **`media-N`(그림·영상 `NN.png`·`NN.mp4`·`NN_1080.mp4`) · `tts-N`(`<문장번호>.wav/mp3`) · `subtitles-N`** + 루트 `.vrew`. 롱폼은 N=1(`shortsNum`·`shortsDirs` 이름은 옛 쇼츠 잔재 — ⛔ 바꾸지 말 것, 스냅샷·IPC 키다).
 - `~/.shots-maker/` 앱 상태(logs · tts-cache · electron userData · anti-detect) · `~/.priming-maker/` 설정(projects/*.smproj.json = **작업본, ⛔ 지우지 말 것** · comfy-*-config · *-accounts · image-rotation · youtube-auth · workspace.json) · `~/.flow-app/` TTS 채널·참조음성·스타일(`tts-presets.json`·`styles.json`·`channel-styles.json`).
 - 📁 **「대본 PDF」·「URL 받기」 폴더는 모든 채널 공통**(⚙ 설정 → 📁 폴더 · `~/.priming-maker/app-folders.json` · main `appFolder(kind)` 한 곳 · v0.9.16) — ⛔ 채널 `outReader`·`downloadFolder` 를 다시 읽지 않는다. 🖼 같은 곳의 「썸네일」 폴더(`thumbs` · 비우면 안 본다 · 로이 PC 값 `D:\009_아도나이로이\99_썸네일`)를 로그 상자 🖼 탭이 `core/thumb-find` 로 읽기만 한다(v0.9.24 · `test:thumbs`).
@@ -124,8 +125,8 @@
 
 ## 6. 만들기 파이프라인 규칙
 
-- 「⚡ 만들기」 = `runMakeAllCore`: 1 TTS → 2 이미지 → 3 비디오 → 4 출력(.vrew / 유튜브 MP4 / 화이트보드). 완성 버튼은 이것 하나(💾 .vrew·MP4 굽기·✏ 렌더 버튼은 없앴다 — IPC 는 남김).
-- **병렬**: 로컬 GPU 를 쓰는 작업끼리는 겹치지 않는다. 레인 `_LANES = {tts, image, localGpu, upscale, whiteboard}` · `_runOnLanes`. TTS 는 항상 `localGpu`, 로컬 ComfyUI 이미지·비디오도 `localGpu`, 클라우드는 안 잡는다. 🔴 make-all 내부에서 `enqueue*Job` 을 다시 부르면 자기 자신을 기다려 교착 — 래퍼는 수동 버튼 경로에만. 남의 PC 가 쓰는 GPU 는 `awaitForeignComfyIdle`·`awaitForeignTtsIdle`(fail-open · 상한 10분).
+- 「⚡ 만들기」 = `runMakeAllCore`: 1 TTS → 2 이미지 → 3 비디오 → 4 출력(.vrew / 유튜브 MP4). 완성 버튼은 이것 하나(💾 .vrew·MP4 굽기·✏ 렌더 버튼은 없앴다 — IPC 는 남김).
+- **병렬**: 로컬 GPU 를 쓰는 작업끼리는 겹치지 않는다. 레인 `_LANES = {tts, image, localGpu, upscale}` · `_runOnLanes`. TTS 는 항상 `localGpu`, 로컬 ComfyUI 이미지·비디오도 `localGpu`, 클라우드는 안 잡는다. 🔴 make-all 내부에서 `enqueue*Job` 을 다시 부르면 자기 자신을 기다려 교착 — 래퍼는 수동 버튼 경로에만. 남의 PC 가 쓰는 GPU 는 `awaitForeignComfyIdle`·`awaitForeignTtsIdle`(fail-open · 상한 10분).
 - **게이트(빠진 채로 내보내지 않는다)**: `missingTtsNums`(파일 실재 + 크기 — 헤더만 44바이트 WAV 도 누락) · `missingVisualGroups`(imagePrompt 있는데 그림·영상 없음 · `imageStale` 포함) · `sweepBadVisuals`(검정·노이즈·색깨짐 + **그림 비율이 프로젝트 비율과 다름** 재검사, `.vrew` 직전 — 틀린 비율은 비우고 재생성). 막히면 팝업으로 어느 그룹인지 알린다. 두 경로(export-vrew · make-all 4단계) 모두. 🎤 **make-all 4단계는 게이트 직전에 빠진 음성만 한 번 보충**(v0.9.58 — 제작 중에 고친 문장 · 그래도 빠지면 막는다 · `test:makeview`).
 - **출력 방식** `outMode`: 전체 / 🎤 음성만(`withoutVisuals` — 빌드 중에만 그림 참조를 비움, 파일은 안 지움) / 🖼 화면만(`withSilentTts` — 무음은 임시폴더, tts-N 오염 금지). 판정은 `gateVisual`/`gateTts`/`buildForMode` 한 곳.
 - **큐(여러 대본) 설정 우선순위** — 헤더(공통)가 이기는 것과 항목이 이기는 것이 다르다:
@@ -238,7 +239,7 @@
 - 🧷 **업로드 마무리(썸네일 A · 재생목록 → 다시 읽어 확인표) = `core/yt-finish` 한 곳**(v0.9.33) — 새 업로드 줄 세우기는 `finish: ytFinishJob(ctx, preset)` 를 싣는다 · 고정댓글·A/B·종료화면·예약은 API 가 없어 Studio 몫(확인표에 ✋).
 - ⏰ **예약 업로드 = 채널 `ytSchedule` → `core/yt-schedule` 한 곳 · `runYtUpload` 입구**(v0.9.68) — 적용 여부는 업로드 뒤 `videos.list` 로 다시 읽어 확인표로 · 🔑 「미심사 프로젝트는 API 영상이 비공개로 잠긴다」는 **틀렸다**(2026-10-19 실측 — 구글 공식 문서도 「not restricted to private viewing mode」 · API 감사는 할당량 확대용 · 시험 근거는 작업노트 2026-10) · ⛔ 공개 즉시 업로드 금지 · 심사 서류 `docs/유튜브-API심사-신청서.md`.
 - 유튜브 업로드 상세(연결·한도·중복 관문·챕터)는 [`docs/규칙/유튜브업로드.md`](docs/규칙/유튜브업로드.md) — 고치기 전에 읽는다. ⛔ 분석용 `adonairoy` 프로젝트 토큰·`client_secret_*.json` 원본을 쓰거나 저장소에 넣지 않는다 · 🛡 새 업로드 경로는 반드시 `enqueueYtUpload`(중복 관문 `runYtUpload` 우회 금지) · 공용 연결 PC 하루 상한 30편 · API 한도 하루 100편.
-- 화이트보드 MP4: 장면 = 그룹(결정론 · 분할은 문장 경계), 주석은 있으면 건너뛰고 그림 지문(`imageSig`)이 바뀌면 영역 재추출, 굶는 영역은 배정 순서로 해결(`findStarved`), 음성은 장면 실측 길이에 맞춰 얹고, 완성물만 다운로드 폴더로. 벤더링 `whiteboard/` 는 여기서 고치지 않는다(상류 `D:\화이트보드` → PATCHES.md). 화풍 이미지 단계는 미완(후처리 우선). 장면 길이 = 그 장면 문장 TTS 합(A/V 싱크) · 영역 하나 2.5초 이상 · 화이트보드로 낼 대본은 H3 당 문장 6개 안팎(25~30초) · 앱 이미지 스타일(스케치 등)은 화이트보드와 충돌한다.
+- 🗑 **화이트보드 MP4 는 v1.0.94 에 지웠다**(로이 2026-12-23 · 한 번도 쓰지 않았다 — `whiteboard/`·`core/whiteboard-*`·레인·설정 칸) — ⛔ 되살리지 말 것 · 옛 채널·작업본의 `outTarget:'whiteboard'` 는 `.vrew` 로 읽는다(`normOutTarget`) · SRT 읽기 `cuesFromSrt` 는 `core/caption-splitter` 로 옮겼다.
 
 ### 자막
 > 📝 **자막을 고치기 전에 [`docs/규칙/자막.md`](docs/규칙/자막.md) 를 먼저 읽는다**(줄 나누기 DP · Claude 끊어 읽기 · 적용 범위 · 재생 막대 · 서식 조각·위치 · 글꼴 — 2026-10-09 원문 그대로 옮김).
@@ -387,5 +388,4 @@
 
 - 🌏 일본어·베트남어(v0.5.76~78): 참조음성 4개 등록·역대조 검증 완료. 원어민 청취 검수 · Vrew 에서 일본어 자막 표시 · 5천 클립 .vrew 를 Vrew 로 여는 것은 실물 확인 대기. 루비 문장을 앱에서 고치면 읽기(ttsText)가 사라진다(대본에서 고칠 것). 콘텐츠 판단은 아도나이로이 「다음 작업」 세션.
 - Vrew 실물 확인 대기: 줄별 자막 서식·효과, 일부 clip 에만 건 bgm 트랙, 배경음악(업데이트 후).
-- 화이트보드 3단계(화풍 이미지) 미착수 · 확인 그림 일부 실패 원인 미확정.
 - 큐의 대본별 영상 범위(v0.5.73) 실사용 확인 — 로그 `🎬 영상 범위 G1~G3 (도입부 기본)`.

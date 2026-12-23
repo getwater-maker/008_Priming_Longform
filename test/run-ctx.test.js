@@ -36,7 +36,6 @@ console.log('[2] runMakeAllBody — 대본 경로까지 시작 시점에 고정'
   ok(mp4Calls.length > 0 && mp4Calls.every((c) => /runCtx\)$/.test(c)), 'renderUploadMp4 에 runCtx 를 넘긴다');
   const upCalls = B.match(/maybeAutoUpload\([^)]*\)/g) || [];
   ok(upCalls.length > 0 && upCalls.every((c) => /runCtx\)$/.test(c)), 'maybeAutoUpload 에 runCtx 를 넘긴다');
-  ok(/runWhiteboardFor\([^)]*ctx: runCtx/.test(B), '화이트보드에도 runCtx 를 넘긴다');
 }
 
 console.log('[3] export-vrew — 같은 고정');
@@ -56,8 +55,6 @@ console.log('[4] 업로드 메타까지 ctx 가 이어진다');
   ok(/maybeAutoUpload\(pr, r\.output \|\| outPath, preset, ctx\)/.test(R), 'renderUploadMp4 → maybeAutoUpload 로 ctx');
   const M = fnBody('function maybeAutoUpload(');
   ok(/ytMetaFor\(pr, ctx\)/.test(M), 'maybeAutoUpload → ytMetaFor(pr, ctx) (제목·설명·챕터가 만든 대본 것)');
-  const W = fnBody('async function runWhiteboardFor(');
-  ok(/vrewBaseName\(pr, ctx\)/.test(W) && /ctx \? ctx\.scriptPath : S\.scriptPath/.test(W), '화이트보드 이름·배경음악도 ctx');
 }
 
 console.log(`\n${fail ? '✗' : '✓'} run-ctx: ${pass} 통과 · ${fail} 실패`);

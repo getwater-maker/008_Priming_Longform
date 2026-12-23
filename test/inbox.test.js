@@ -157,7 +157,7 @@ ok(/uploadAfter: _auto \? _auto\.uploadAfter : \(\(common\.uploadAfter === 'on' 
   const iPrep = tk.indexOf('await _inboxRedoPrep('), iMove = tk.indexOf('IB.moveNote(n.file, IB.SUB.doing', tk.indexOf('IB.checkNote(r.note,'));
   ok(iPrep > 0 && iPrep < iMove && /if \(!rp\.ok\) \{ _inboxReject\(n\.file, rp\.reason, rp\.detail\); continue; \}/.test(tk) && /uploaded = _uploadedNames\(\)/.test(tk), '🔁 옛 완성물 정리(prepareRedo)가 진행중으로 옮기기 전 · 실패면 거절');
   const rpf = M.slice(M.indexOf('async function _inboxRedoPrep('), M.indexOf('// 지금 만들거나 올리는 중인 대본인가'));
-  ok(/prepareRedo\(\{ scriptPath: sp, files, records, exists: \(ch, v\) => YT\.videoExists\(ch, v\), markGone: \(v\) => YT\.markGone\(v\) \}\)/.test(rpf) && /uploadMp4Path\(base, preset, vrew\)/.test(rpf) && /recordsByName\(base \+ '\.mp4'\)/.test(rpf), '🔁 _inboxRedoPrep = .vrew·업로드 MP4·화이트보드 MP4 + 이 이름 업로드 기록 → prepareRedo 한 곳');
+  ok(/prepareRedo\(\{ scriptPath: sp, files, records, exists: \(ch, v\) => YT\.videoExists\(ch, v\), markGone: \(v\) => YT\.markGone\(v\) \}\)/.test(rpf) && /uploadMp4Path\(base, preset, vrew\)/.test(rpf) && /recordsByName\(base \+ '\.mp4'\)/.test(rpf), '🔁 _inboxRedoPrep = .vrew·업로드 MP4 + 이 이름 업로드 기록 → prepareRedo 한 곳');
   ok(/for \(const \[k, rec\] of Object\.entries\(all\)\) \{ if \(rec && rec\.gone\) continue;/.test(M.slice(M.indexOf('function _uploadedNames('), M.indexOf('function _scriptMade('))), '🗑 「만들었음」 판정의 업로드 기록에서 지워진 영상(gone)은 뺀다');
   ok(/r\.note\.kind !== 'upload' && uploaded\.has\(/.test(M), '🗑 다시 켤 때 업로드 쪽지는 기록만 보고 끝내지 않는다(관문이 판정)');
   const uo = M.slice(M.indexOf('async function _inboxUploadOnly('), M.indexOf('// 자동으로 만들 계획'));
@@ -188,9 +188,9 @@ ok(ED.fileFeature('core/inbox.js') === 'inbox' && !ED.has('inbox', 'member') && 
   const mk = (p, t) => { w(p, 'old'); fs.utimesSync(p, t / 1000, t / 1000); return p; };
   const T0 = Date.now() - 3 * 86400e3;
   const vrew = mk(path.join(out, '[역_1124] 최영.vrew'), T0), mp4 = mk(path.join(up, '[역_1124] 최영.mp4'), T0 + 60e3);
-  const wbNone = path.join(up, '[역_1124] 최영_whiteboard.mp4');
+  const mp4None = path.join(up, '[역_1124] 최영_없음.mp4');
   const marked = [];
-  const RD = (o = {}) => ({ scriptPath: rs, files: [vrew, mp4, wbNone], records: [], exists: async () => ({ ok: true, exists: false }), markGone: (v) => marked.push(v), now: Date.parse('2026-11-19T12:30:00Z'), ...o });
+  const RD = (o = {}) => ({ scriptPath: rs, files: [vrew, mp4, mp4None], records: [], exists: async () => ({ ok: true, exists: false }), markGone: (v) => marked.push(v), now: Date.parse('2026-11-19T12:30:00Z'), ...o });
   // 대본이 옛 완성물보다 오래됐으면 거절(옮기지 않는다)
   fs.utimesSync(rs, (T0 + 30e3) / 1000, (T0 + 30e3) / 1000);
   let r = await IB.prepareRedo(RD());

@@ -3,7 +3,7 @@
 /**
  * caption-ass.js — 서식·효과가 든 자막 줄 → ASS 이벤트 (2026-09-25).
  *
- * 🔑 유튜브 MP4(core/vrew-render)와 화이트보드(core/whiteboard-subtitle)가 **이 한 곳**을 쓴다.
+ * 🔑 유튜브 MP4(core/vrew-render)가 **이 한 곳**을 쓴다.
  *   두 벌로 두면 한쪽만 고쳐져 두 결과물의 자막이 달라진다.
  *
  * 층 — 같은 층의 동시 이벤트는 libass 가 **위아래로 밀어 버리므로**(v0.5.28 실측) 종류마다 층을 나눈다:
@@ -61,7 +61,7 @@ function makeLayout(o) {
   const yAlign = ['top', 'middle', 'bottom'].includes(o.yAlign) ? o.yAlign : 'bottom';
   const an = { bottom: { start: 1, center: 2, end: 3 }, middle: { start: 4, center: 5, end: 6 }, top: { start: 7, center: 8, end: 9 } }[yAlign][hAlign];
   const mL = Math.round(o.marginL || 0), mR = Math.round(o.marginR || 0), mV = Math.round(o.marginV || 0);
-  // o.dx/o.dy — 기준점 이동(가운데 정렬의 세로 위치 · 화이트보드의 줄별 미세 위치). 여백으로 표현할 수 없는 이동만 여기로.
+  // o.dx/o.dy — 기준점 이동(가운데 정렬의 세로 위치). 여백으로 표현할 수 없는 이동만 여기로.
   const ax = (hAlign === 'start' ? mL : hAlign === 'end' ? W - mR : Math.round((mL + (W - mR)) / 2)) + Math.round(Number(o.dx) || 0);
   const ay = (yAlign === 'bottom' ? H - mV : yAlign === 'top' ? mV : Math.round(H / 2)) + Math.round(Number(o.dy) || 0);
   return {
@@ -69,7 +69,7 @@ function makeLayout(o) {
     sizeK: o.sizeK || (0.72 * H / 1080), pxK: o.pxK || (H / 1080),
     fontMap: o.fontMap || {}, fallbackFamily: o.fallbackFamily || 'Malgun Gothic',
     fps: o.fps || 30, baseSize: o.baseSize || 100,
-    fixedFamily: o.fixedFamily || null,   // 화이트보드처럼 글꼴을 따로 정한 경우(서식의 글꼴보다 우선)
+    fixedFamily: o.fixedFamily || null,   // 글꼴을 따로 정한 경우(서식의 글꼴보다 우선)
   };
 }
 
@@ -268,7 +268,7 @@ function fontsUsed(cues) {
 }
 
 /**
- * 문장(text + 조각) + 채널 서식 → 자막 줄 큐 목록(시각 없이 줄·구간만). 화이트보드·검사에서 쓴다.
+ * 문장(text + 조각) + 채널 서식 → 자막 줄 큐 목록(시각 없이 줄·구간만). 검사에서 쓴다.
  * @returns [{text, runs, line}]
  */
 function sentenceLines(text, spans, base, lines) {

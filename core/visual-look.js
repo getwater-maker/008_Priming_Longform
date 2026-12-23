@@ -3,7 +3,6 @@
  * visual-look.js — 🖼 그룹 그림 「모양」(Vrew 그림 메뉴의 채우기 · 반전 · 애니메이션) + 🏷 AI 고지 문장 범위 (2026-09-25).
  *   · g.look = { fill, flipH, flipV, motion } — 기본값이면 필드를 두지 않는다(옛 작업본·옛 동작 그대로).
  *   · .vrew 는 vrew-builder 가 트랙 박스·editInfo.flip·kenburnsAnimationInfo 로 적고, 🎬 유튜브 MP4 는 그 .vrew 를 읽는다(core/vrew-render placeFilters).
- *   ⚠ ✏ 화이트보드 MP4 는 이 설정을 쓰지 않는다 — 그림 위에 그린 영역 좌표(주석)가 원본 그림 기준이라 뒤집으면 어긋난다. 켄번스도 없다.
  *   ⚠ 렌더러 번들에도 들어간다 — CJS 런타임 참조 금지(v0.3.40 백지 화면 사고).
  */
 

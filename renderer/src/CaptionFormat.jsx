@@ -1,7 +1,7 @@
 // 🎨 자막 서식 — Vrew 의 자막 서식 창(툴바 · 고급 · 애니메이션)과 같은 기능 (2026-09-25, 로이)
 //
 // 🔑 서식 규칙은 core/caption-format(모델) · core/caption-anim(효과 움직임)을 그대로 쓴다 —
-//   .vrew·MP4·화이트보드와 **같은 코드**라 화면에서 본 것과 결과물이 갈리지 않는다.
+//   .vrew·MP4 와 **같은 코드**라 화면에서 본 것과 결과물이 갈리지 않는다.
 //   이 파일은 화면(입력 칸·미리보기)만 담당한다.
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import api from './lib/ipc.js';
@@ -227,7 +227,7 @@ export function CaptionFormatPanel({ value, onChange, title, onClose, onReset, p
                 <button key={x.vrewName} className={'cf-font' + (x.vrewName === f.font ? ' on' : '')} title={x.vrewName}
                   style={{ fontFamily: fontCss(x.vrewName).family, fontWeight: x.weight }} onClick={() => set({ font: x.vrewName })}>
                   {x.label} <span className="meta">{x.weight}</span>
-                  {x.src === 'user' && <span className="meta" title="직접 추가한 글꼴 — MP4·화이트보드에는 들어가지만, Vrew 글꼴 목록에 없는 글꼴이면 .vrew 를 Vrew 에서 열었을 때 다른 글꼴로 보일 수 있습니다"> · ⚠ Vrew 에 없을 수 있음</span>}
+                  {x.src === 'user' && <span className="meta" title="직접 추가한 글꼴 — MP4 에는 들어가지만, Vrew 글꼴 목록에 없는 글꼴이면 .vrew 를 Vrew 에서 열었을 때 다른 글꼴로 보일 수 있습니다"> · ⚠ Vrew 에 없을 수 있음</span>}
                 </button>
               ))}
             </div>

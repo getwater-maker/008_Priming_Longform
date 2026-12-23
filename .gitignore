@@ -1,15 +1,11 @@
 node_modules/
 output/
 /dist/
-lora-dataset/
 *.log
 *.vrew
 *.vrew.debug.json
 .DS_Store
 Thumbs.db
-# Kaggle LoRA 학습 데이터셋(대용량 zip 등) — GitHub 100MB 초과, 배포 제외
-kaggle-lora/*.zip
-kaggle-lora/joseon-krea-dataset.zip
 # 별개 프로젝트(임베디드 git repo) — 배포 제외
 usage-coach/
 # Qwen3-TTS 보이스디자인 — 파이썬 venv(2.5GB)·테스트 산출물은 로컬 전용(커밋 제외)
@@ -18,16 +14,8 @@ qwen-design/__pycache__/
 qwen-design/test.wav
 tts/sample_voice/
 
-# 화이트보드 렌더러 — 파이썬 venv(263MB)·바이트코드는 각 PC 가 만든다(커밋 제외)
-#   ⚠ 앱이 whiteboard/py/prepare_env.py 로 자동 생성한다. 지우면 다음 실행에 다시 만든다.
-whiteboard/.venv/
-whiteboard/py/__pycache__/
-
 # 작업용 영상·음원은 저장소에 넣지 않는다(매니페스트에도 제외 — gen-manifest.js)
 video/
-
-# LoRA 학습 데이터 정리본(하드링크 · 커밋하지 않는다)
-lora-dataset-clean/
 
 # 🏠🛒 판 표시(v1.0.26) — 설치본(dist:member)·업데이터가 쓴다 · 저장소에 넣지 않는다(넣으면 로이 PC 가 판매판이 된다)
 /edition.json

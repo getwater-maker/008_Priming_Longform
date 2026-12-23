@@ -964,7 +964,7 @@ function nudgePromptForRetry(prompt, level = 1) {
 }
 
 // ── SRT 자막 파일 (subtitles 폴더용) ────────────────────
-// 🔑 시각 포맷은 core/caption-splitter 하나만 쓴다 — 자막을 내는 곳이 셋(.srt · 프리미어 · 화이트보드)이라
+// 🔑 시각 포맷은 core/caption-splitter 하나만 쓴다 — 자막을 내는 곳이 셋(.srt · 프리미어 · 이중 자막)이라
 //   세 벌로 두면 어느 하나만 고쳐져 조용히 갈라진다.
 const _fmtSrt = require('./caption-splitter').fmtSrtTime;
 // ⏸ preset 을 주면 막간 쉼(pausePlanOf)만큼 뒤 자막을 민다 — .vrew 가 그 문장 음성 뒤에 무음을 덧대므로(R4 · v0.9.94).

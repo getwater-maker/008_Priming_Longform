@@ -369,7 +369,7 @@ function auditCaptionLines(lines) {
 }
 
 // ── SRT 시각 포맷 (00:00:01,234) ──────────────────────────────────
-//   🔑 자막을 내는 곳이 셋이다(.vrew 옆 .srt · 프리미어 · 화이트보드 하드번) — 포맷을 세 벌로 두면
+//   🔑 자막 시각을 쓰는 곳이 여럿이다(.vrew 옆 .srt · 프리미어 · 이중 자막 읽기) — 포맷을 여러 벌로 두면
 //     어느 하나만 고쳐져 조용히 갈라진다. 여기 한 곳에 둔다.
 function fmtSrtTime(t) {
   // ⚠ 초와 ms 를 따로 반올림하면 59.9996 초가 `00:00:59,1000` 이 된다(옛 pipeline._fmtSrt 의 결함).
@@ -379,6 +379,28 @@ function fmtSrtTime(t) {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   const p = (n, l = 2) => String(n).padStart(l, "0");
   return p(h) + ":" + p(m) + ":" + p(s) + "," + p(ms, 3);
+}
+
+/** .srt 글 → [{start, end, text}] — 이중 자막(MP4)이 읽는다. 시각이 깨진 칸은 건너뛴다. */
+function cuesFromSrt(srtText) {
+  const out = [];
+  const toSec = (s) => {
+    const m = /(\d+):(\d{2}):(\d{2})[,.](\d{1,3})/.exec(s || '');
+    if (!m) return null;
+    return (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4].padEnd(3, '0')) / 1000;
+  };
+  for (const block of String(srtText || '').split(/\r?\n\r?\n/)) {
+    const lines = block.split(/\r?\n/).filter((l) => l.trim() !== '');
+    if (lines.length < 2) continue;
+    const ti = lines.findIndex((l) => l.indexOf('-->') >= 0);
+    if (ti < 0) continue;
+    const [a, b] = lines[ti].split('-->');
+    const start = toSec(a), end = toSec(b);
+    if (start == null || end == null) continue;
+    const text = lines.slice(ti + 1).join('\n').trim();
+    if (text) out.push({ start, end, text });
+  }
+  return out;
 }
 
 /** 줄 나눔 위치 정리 — 글 안쪽(0 < 위치 < 길이) · 중복 없이 · 오름차순. 쓸 게 없으면 null(자동 줄바꿈) */
@@ -405,7 +427,7 @@ function remapBreaks(oldText, newText, breaks) {
   return normBreaks(b, fixed ? [...moved, b.length] : moved);
 }
 
-module.exports = { marksAllowed, normBreaks, remapBreaks, splitCaptionLines, meaningfulLen, auditCaptionLines, boundaryAt, CONNECTIVES, fmtSrtTime };
+module.exports = { marksAllowed, normBreaks, remapBreaks, splitCaptionLines, meaningfulLen, auditCaptionLines, boundaryAt, CONNECTIVES, fmtSrtTime, cuesFromSrt };
 
 
 // ⚠ 「스크립트로 직접 실행했을 때만 도는 자기검사」 블록을 여기 두지 않는다.

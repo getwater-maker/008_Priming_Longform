@@ -1,4 +1,4 @@
-// 🎨 자막 서식(Vrew 자막 서식 창과 같은 기능) — 모델 · 효과 · ASS · 글꼴 · .vrew · MP4 · 화이트보드 (2026-09-25)
+// 🎨 자막 서식(Vrew 자막 서식 창과 같은 기능) — 모델 · 효과 · ASS · 글꼴 · .vrew · MP4 (2026-09-25)
 //   node test/caption-format.test.js
 //   🔑 끝의 왕복은 **진짜 빌더로 .vrew 를 만들고 진짜 렌더러로 MP4 를 구워 화소를 잰다**(헛단언 방지).
 'use strict';
@@ -124,14 +124,9 @@ head('[4c] 🌐 「모든 자막」 대본 서식(pr.capAll · v0.6.87) — 새�
   ok(/if \(args\.all\) \{/.test(M) && /pr\.capAll = m/.test(M) && /capAll: pr\.capAll \|\| null,\s+\/\/ 🌐/.test(M), 'main: 모든 자막 = pr.capAll 한 벌 · 작업본 저장');
   ok((M.match(/mergeAll\(ps\.capAll, \{\}\)/g) || []).length === 2, '작업본 복원 두 경로 모두 capAll');
   ok(/capAll: pr\.capAll \? \{ \.\.\.pr\.capAll \} : null/.test(M) && /if \(sp\.capAll\) pr\.capAll/.test(M), '되돌리기(Ctrl+Z)에도 capAll');
-  const PIPE = read('core/pipeline.js'), VBs = read('vrew/vrew-builder.js'), WSs = read('core/whiteboard-subtitle.js');
+  const PIPE = read('core/pipeline.js'), VBs = read('vrew/vrew-builder.js');
   ok(/withAll\(pr\.capAll, s\.capSpans/.test(PIPE) && /capAll: project\.capAll \|\| null/.test(PIPE) && /opts\.capAll = project\.capAll/.test(PIPE), '화면(DTO)·빌드 지문·.vrew 옵션이 모두 capAll 을 싣는다');
-  ok(/CF\.withAll\(opts\.capAll, s\.capSpans/.test(VBs) && /CF\.withAll\(project\.capAll, s\.capSpans/.test(WSs), '.vrew 빌더·화이트보드 자막이 withAll 로 읽는다');
-  // 화이트보드: 문장에 서식이 없어도 대본 서식이 실린다
-  const WS = require('../core/whiteboard-subtitle');
-  const fakePr = { capAll: { bold: true }, groups: [{ num: 1 }], getSentencesOfGroup: () => [{ num: 1, text: '새로 쓴 문장', ttsDurationSec: 1 }] };
-  const sc = WS.scenesForSubtitle(fakePr, [{ sentenceNums: [1] }]);
-  ok(sc[0].sentences[0].spans && sc[0].sentences[0].spans[0].fmt.bold === true, '🔑 화이트보드: 서식 없는 새 문장도 모든 자막 서식');
+  ok(/CF\.withAll\(opts\.capAll, s\.capSpans/.test(VBs), '.vrew 빌더가 withAll 로 읽는다');
 }
 
 head('[5] 효과 움직임 — Vrew CSS @keyframes 그대로');
@@ -207,20 +202,6 @@ head('[7] 글꼴 — Vrew 글꼴 찾기 · woff2 → ttf(파이썬 없이)');
   ok(!/python|fonttools|spawn|execFile/.test(read('core/font-store.js').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '')), '파이썬·외부 프로그램을 쓰지 않는다(아내 PC 에 없다 — Node brotli 만)');
 }
 
-head('[8] 화이트보드 — 서식 없는 줄은 예전과 똑같이, 덮어쓴 줄만 공용 생성기로');
-{
-  const WS = require('../core/whiteboard-subtitle');
-  const scenes = [{ sentences: [{ text: '첫 문장입니다.', dur: 2 }, { text: '둘째 문장입니다.', dur: 2, spans: [{ from: 0, to: 2, fmt: { fontColor: '#ff0000', anim: { type: 'fade-in', duration: 500 } } }] }] }];
-  const cues = WS.buildCues(scenes, { maxChars: 20 });
-  ok(!cues[0].spans && cues[1].spans && cues[1].range, '덮어쓴 문장의 줄만 서식을 싣는다');
-  const a = WS.buildAss(cues, { width: 1920, height: 1080 });
-  ok(a.indexOf('Dialogue: 0,0:00:00.00,0:00:02.00,P,,0,0,0,,첫 문장입니다.') > -1, '🔑 서식 없는 줄은 옛 이벤트 그대로(한 글자도 다르지 않게)');
-  ok(/Style: X,/.test(a) && /\\1c&H0000FF&/.test(a) && (a.match(/^Dialogue: 4,/gm) || []).length > 5, '덮어쓴 줄은 공용 생성기(빨간 글자 · 페이드 프레임)');
-  const plain = WS.buildAss([{ start: 0, end: 1, text: '가' }], { width: 1920, height: 1080 });
-  ok(!/Style: X,/.test(plain), '덮어쓴 줄이 없으면 스타일도 예전 그대로');
-  ok(WS.scenesForSubtitle({ groups: [{ num: 1 }], getSentencesOfGroup: () => [{ num: 1, text: '가', ttsDurationSec: 1, capSpans: [{ from: 0, to: 1, fmt: { bold: true } }] }] }, [{ sentenceNums: [1] }])[0].sentences[0].spans.length === 1, '장면 문장에 서식이 실린다');
-}
-
 head('[9] 배선 — 저장·복원·편집·IPC·화면');
 {
   const M = read('main.js');
@@ -284,11 +265,6 @@ head('[9b] 📐 줄별 위치·정렬(v0.5.41) — 모델 · 규칙 · 배선');
   ok(/CF\.linePos\(\{ align: curAlign/.test(VB) && /st\.yAlign = pos\.yAlign; st\.yOffset = pos\.yOffset; st\.xOffset = pos\.xOffset;/.test(VB), '.vrew 빌더가 덮어쓴 줄의 캡션 style 위치를 바꾼다');
   const VR = read('core/vrew-render.js');
   ok(/cues\.push\(\{ start, end, text: txt, runs, line, style: st \}\)/.test(VR) && /const layOf = cueLayouts\(/.test(VR), 'MP4 렌더러가 큐마다 자기 style 로 배치한다');
-  const WS = require('../core/whiteboard-subtitle');
-  const ass = WS.buildAss([{ start: 0, end: 2, text: '오른쪽 줄', sentText: '오른쪽 줄', spans: [{ from: 0, to: 5, fmt: { posH: 'end' } }], range: { from: 0, to: 5 } },
-    { start: 2, end: 4, text: '보통 줄', sentText: '보통 줄', spans: [{ from: 0, to: 4, fmt: { bold: true } }], range: { from: 0, to: 4 } }], { width: 1920, height: 1080 });
-  const xs = [...ass.matchAll(/\\an(\d)\\pos\(([\d.]+),([\d.]+)\)/g)].map((m) => ({ an: +m[1], x: +m[2] }));
-  ok(xs.some((x) => x.an === 3 && x.x > 1700) && xs.some((x) => x.an === 2 && Math.abs(x.x - 960) < 2), `화이트보드: 덮어쓴 줄만 오른쪽(\\an3 x≈1824), 다른 줄은 가운데 (${JSON.stringify(xs.slice(0, 1).concat(xs.slice(-1)))})`);
 }
 
 head('[10] 실제 왕복 — 빌더로 .vrew → Vrew 형식 확인 → 렌더러로 MP4 → 화소 측정');

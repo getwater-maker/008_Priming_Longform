@@ -474,7 +474,7 @@ function buildAss(cues, overlays, cs, extra = {}) {
     'WrapStyle: 0', 'ScaledBorderAndShadow: yes', 'YCbCr Matrix: None', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    // 자막 층(상자 X · 형광펜 B · 글자 C) — core/caption-ass 가 정한다(화이트보드와 같은 코드)
+    // 자막 층(상자 X · 형광펜 B · 글자 C) — core/caption-ass 가 정한다
     ...CAS.assStyles(L),
     `Style: N,${cs.font},54,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,6,0,7,0,0,0,1`,
     `Style: NB,${cs.font},54,&HFF000000,&HFF000000,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,6,0,7,0,0,0,1`,   // 🏷 고친 AI 고지의 배경 상자 층
@@ -1339,7 +1339,7 @@ async function renderVrewToMp4(opts = {}) {
     }
     // 📜 화면 카드(R4) — 카드가 있으면 한자·한글 명조를 이 렌더의 글꼴 폴더에 복사한다(없으면 알리고 자막 글꼴로 — 한자가 안 나올 수 있다)
     if (dualFx) {   // 🌐 이중 자막 — 번역 SRT 를 읽는다(없거나 못 읽으면 알리고 건너뜀 · 첫 자막은 그대로)
-      try { ctx.dualCues = require('./whiteboard-subtitle').cuesFromSrt(fs.readFileSync(dualFx.srt, 'utf8')).filter((c) => c && c.text && c.end > c.start); log(`   🌐 이중 자막 ${dualFx.lang || ''} — 둘째 줄 ${ctx.dualCues.length}개(첫 자막 아래)`); }
+      try { ctx.dualCues = require('./caption-splitter').cuesFromSrt(fs.readFileSync(dualFx.srt, 'utf8')).filter((c) => c && c.text && c.end > c.start); log(`   🌐 이중 자막 ${dualFx.lang || ''} — 둘째 줄 ${ctx.dualCues.length}개(첫 자막 아래)`); }
       catch (e) { log('   ⚠ 이중 자막 파일을 읽지 못해 첫 자막만 굽습니다: ' + e.message); }
     }
     if (userPauseWins && userPauseWins.length) { ctx.pauseCaptionWins = userPauseWins.map((w) => [w[0], w[1]]); log(`   🕳 빈 클립 ${userPauseWins.length}곳 — 쉼 동안 자막을 뺍니다`); }

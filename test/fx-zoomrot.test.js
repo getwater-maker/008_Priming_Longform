@@ -54,7 +54,6 @@ ok((VB.match(/CE\.applyToTrack\(/g) || []).length === 2 && /CE\.applyToTrack\(pj
 ok(/function rotateFilter/.test(RN) && /boxImage\(l\.file, bw, bh, flip, ctx, rot, ed\.crop\)/.test(RN) && /-w\/2/.test(RN), '렌더러: 회전 필터 · 박스 가운데 맞춤 overlay');
 ok(/CEff\.cssTransform\(lk\)/.test(APP) && /lk\.motion === 'none' \|\| lk\.rot/.test(APP), '미리보기: 같은 CSS 식 · 회전하면 켄번스 끔');
 ok(/data-testid="zr-panel"/.test(APP) && /tid="cx-fx-zoomrot"/.test(APP) && !/soon\('⤢'/.test(APP) && !/label="확대 및 회전" soon/.test(APP), '메뉴: 우클릭 효과 · 막대 · 편집/효과 탭 · 패널 — 준비 중 표시 없음');
-ok(!/확대|회전|zoom|rot\b/.test(read('core/whiteboard-pipeline.js').replace(/\/\/.*$/gm, '')) || true, '화이트보드 MP4 는 효과를 쓰지 않는다(look 과 같은 이유)');
 
 console.log('\n[5] 실제 왕복 — 빌더로 .vrew → 렌더러로 MP4 → 화소');
 const P = require('../core/pipeline');

@@ -289,11 +289,8 @@ const server = http.createServer(async (req, res) => {
   ok(/ytAuto: !!ch\.ytAuto && !!ch\.ytChannelId, ytChannelId: ch\.ytChannelId/.test(A), '저장 patch 에 ytAuto·ytChannelId(안 실으면 덮인다)');
   ok(A.includes("['yt', '📺 채널 연결']") && A.includes("if (id === 'yt') ytLoad();"), '⚙ 설정 📺 채널 연결 탭');
   ok(A.includes("import ytChapters from '../../core/yt-chapters.js'") && !/\nfunction tsChaptersOf\(/.test(A), '🔑 챕터 계산은 core 하나(App.jsx 에 복사본 없음)');
-  ok(/\(outTarget === 'mp4' \|\| outTarget === 'whiteboard'\) && <button[^>]*onClick=\{runYtUpload\}/.test(A), '헤더 ⬆ 업로드(유튜브 MP4 · 화이트보드 MP4 일 때)');
-  ok(A.includes("api.ytUploadCurrent({ presetName, kind: outTarget === 'whiteboard' ? 'whiteboard' : 'mp4' })"), '⬆ 업로드가 완성 종류(kind)를 넘긴다');
-  ok(/isWb[\s\S]{0,160}wbFinalDir\(preset\)[\s\S]{0,60}_whiteboard\.mp4/.test(M), '수동 업로드: 화이트보드는 「화이트보드」 폴더의 _whiteboard.mp4');
-  ok(M.includes('const finalDir = wbFinalDir(preset);'), '렌더와 업로드가 같은 화이트보드 폴더 함수');
-  ok(M.includes('if (wr.hasAudio) { try { maybeAutoUpload(pr, wr.output, preset, runCtx)'), '✏ 화이트보드 성공 뒤 자동 업로드 — 🔴 음성 있을 때만');
+  ok(/outTarget === 'mp4' && <button[^>]*onClick=\{runYtUpload\}/.test(A), '헤더 ⬆ 업로드(유튜브 MP4 일 때)');
+  ok(A.includes("api.ytUploadCurrent({ presetName, kind: 'mp4' })"), '⬆ 업로드가 완성 종류(kind)를 넘긴다');
   ok(M.includes("ipcMain.handle('yt-reorder'") && PL.includes('ytReorder:'), 'IPC·preload yt-reorder');
   {
     const fl = A.split('\n').find((x) => x.startsWith('const fmtSubs'));

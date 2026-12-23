@@ -218,19 +218,19 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g,
 
   console.log('[9] 배선 원문 대조');
   const main = read('main.js'), app = read('renderer/src/App.jsx'), man = read('scripts/gen-manifest.js');
-  ok(/OUT_TARGETS = new Set\(\['vrew', 'whiteboard', 'mp4'\]\)/.test(main), 'main: 출력 대상에 mp4');
+  ok(/OUT_TARGETS = new Set\(\['vrew', 'mp4'\]\)/.test(main), 'main: 출력 대상에 mp4');
   ok(/async function renderUploadMp4\(/.test(main) && /preset\.outUpload/.test(main), 'main: 업로드 폴더 = 채널 outUpload');
   ok(/withAwake\('유튜브 MP4'/.test(main), 'main: 렌더 중 절전 차단');
   ok(/const mp4Go = mp4Here && outMode === 'full'/.test(main), 'main: ⚡ 만들기 4단계 — 「전체」일 때만');
   ok(/const mp4Go = !!args\.mp4 && outMode === 'full'/.test(main), 'main: 💾 export-vrew — mp4 옵션');
-  ok(/outUpload: p\.outUpload \|\| defaultDownloadDir\(\)/.test(main), 'main: 채널편집에 기본값(다운로드) 표시');
+  ok((main.match(/outDef: defaultOutBase\(\)/g) || []).length === 2 && /비우면 \$\{appFolders\.outDef/.test(app), '채널편집 빈 칸에 기본 폴더 표시');
   ok((app.match(/<option value="mp4">🎬 유튜브 MP4<\/option>/g) || []).length === 2, 'App: 선택지 2곳(헤더 + 채널편집 — v0.3.76 교훈)');
   const codeOnly = app.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  ok(!/=== 'whiteboard' \? 'whiteboard' : 'vrew'/.test(codeOnly), 'App: 옛 정규화(mp4 를 vrew 로 되돌림) 잔존 0');
+  ok(!/whiteboard|화이트보드/i.test(codeOnly + main), '화이트보드 잔존 0(v1.0.94 에 뺐다)');
   ok((app.match(/normOutTargetUi\(/g) || []).length >= 6, 'App: 정규화는 normOutTargetUi 하나로');
   ok(/outUpload: p\.outUpload \|\| ''/.test(app) && /outUpload: \(ch\.outUpload \|\| ''\)\.trim\(\)/.test(app), 'App: outUpload 읽기·저장 둘 다');
   ok(!/runVrew|🎬 MP4 굽기<\/button>/.test(app), 'App: 🎬 MP4 굽기 버튼 없음 — ⚡ 만들기로 통일(2026-09-24)');
-  ok(/outTarget, \/\/ \.vrew \/ ✏ 화이트보드 MP4/.test(app), 'App: ⚡ 만들기가 outTarget(mp4 포함)을 넘긴다');
+  ok(/outTarget, \/\/ \.vrew \/ 🎬 유튜브 MP4/.test(app), 'App: ⚡ 만들기가 outTarget(mp4 포함)을 넘긴다');
   ok(/\^assets\\\/fonts\\\/book\\\//.test(man) && !/\^assets\\\/fonts\\\/,/.test(man), '매니페스트: 출판 폰트만 제외(Pretendard 는 배포)');
   ok(fs.existsSync(R.FONT_FILE), 'Pretendard-Bold.ttf 가 앱에 있다');
   const vr = read('core/vrew-render.js');

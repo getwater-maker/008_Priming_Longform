@@ -94,7 +94,7 @@ const ok = (c, n) => { if (c) { pass++; console.log('  ✓ ' + n); } else { fail
 
   // [7] 배선 — 줄 나누기 부르는 곳이 모두 표시를 넘긴다 · 출력 두 경로가 기다린다(같은 일 여러 곳 방지)
   const src = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-  const coreCalls = [['core/pipeline.js', 2], ['core/remotion-export.js', 1], ['vrew/vrew-builder.js', 1], ['core/whiteboard-subtitle.js', 1]];
+  const coreCalls = [['core/pipeline.js', 2], ['core/remotion-export.js', 1], ['vrew/vrew-builder.js', 1]];
   for (const [f, k] of coreCalls) {
     const calls = (src(f).match(/^.*splitCaptionLines\(.*$/gm) || []).filter((l) => !/^\s*(\/\/|\*)/.test(l) && !/function splitCaptionLines|require\(|\{ splitCaptionLines/.test(l));
     ok(calls.length === k && calls.every((c) => /capMarks|marks\)/.test(c)), `${f}: 줄 나누기 ${k}곳 모두 끊어 읽기 표시를 넘긴다`);

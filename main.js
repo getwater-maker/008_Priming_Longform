@@ -515,6 +515,8 @@ function _mimeOf(p) {
 }
 
 app.whenReady().then(() => {
+  // 📁 옛 기본 저장 자리(설치 폴더 안)의 결과물을 다운로드\프라이밍 롱폼 으로(v1.0.94 · 다시 깔면 지워지던 자리)
+  if (app.isPackaged && !process.env.PM_UI_SMOKE && !HEADLESS) migrateInstallOutput().catch((e) => log('⚠ 📁 옛 결과물 옮기기 실패: ' + e.message));
   // 🎞 길이 맞춘 영상 캐시(video-fit) — 14일 넘은 것 정리(배경에서, 막지 않는다)
   setTimeout(() => { try { require('./core/video-fit').pruneCache(14); } catch (_) {} }, 6000);
   // 🧹 그림·음성 재활용 캐시 — 7일 넘게 안 쓴 것 정리(켤 때 + 켜 둔 채면 하루 한 번 · core/cache-prune). 시험·무인 실행은 하지 않는다
@@ -2056,7 +2058,7 @@ async function _openScriptEntries(entries, opts = {}) {   // opts.keepView = 화
 }
 
 // 📅 오늘 작업할 대본(v0.9.85 · 로이 2026-10-20) — 채널마다 게시일 ≥ 오늘(KST) 중 아직 안 만든 가장 이른 편. 고르기 규칙은 core/today-scripts 한 곳.
-//   「만들었다」 = 출력 폴더의 .vrew · 저장 폴더의 같은 이름 MP4(화이트보드 포함) · 유튜브 업로드 기록에 같은 이름 MP4(올린 뒤 지운 파일).
+//   「만들었다」 = 출력 폴더의 .vrew · 저장 폴더의 같은 이름 MP4 · 유튜브 업로드 기록에 같은 이름 MP4(올린 뒤 지운 파일).
 function _uploadedNames() {
   const set = new Set();
   try { const all = JSON.parse(fs.readFileSync(require('./core/youtube-upload').uploadsFile(), 'utf8')) || {}; for (const [k, rec] of Object.entries(all)) { if (rec && rec.gone) continue; const nm = k.split('|')[1]; if (nm) set.add(nm.toLowerCase()); } } catch (_) {}   // 🗑 유튜브에서 지워진 영상(gone) 기록은 빼고(v1.0.67)
@@ -2068,8 +2070,6 @@ function _scriptMade(scriptPath, preset, uploaded) {
   const vrew = path.join(outRoot, base + '.vrew');
   if (fs.existsSync(vrew)) return true;
   if (fs.existsSync(uploadMp4Path(base, preset, vrew))) return true;
-  const wb = wbFinalDir(preset);
-  if (wb && fs.existsSync(path.join(wb, base + '_whiteboard.mp4'))) return true;
   return uploaded.has((base + '.mp4').toLowerCase());
 }
 // 큐 항목 설정 — 그 채널을 헤더에서 고르고 연 것과 같은 값(배속·스타일·영상 방식·완성 종류 · App.jsx presetName 효과와 같은 키)
@@ -2258,20 +2258,18 @@ async function _inboxTake(notes) {
   if (list.length) await _inboxOpen(list);
   if (upList.length) await _inboxUploadOnly(upList);
 }
-// ⬆ kind "upload" 쪽지 — 올릴 MP4 경로(만들 때와 같은 이름 규칙 · 화이트보드 채널이면 화이트보드 MP4)
+// ⬆ kind "upload" 쪽지 — 올릴 MP4 경로(만들 때와 같은 이름 규칙)
 function _inboxMp4Of(sp, preset) {
   const base = _safeFolder(path.basename(sp).replace(/\.md$/i, ''));
-  if (require('./core/queue-channel').normOutTarget(preset && preset.outTarget) === 'whiteboard') { const wb = wbFinalDir(preset); return path.join(wb || computeOutRoot(sp, preset, 'longform'), base + '_whiteboard.mp4'); }
   return uploadMp4Path(base, preset, path.join(computeOutRoot(sp, preset, 'longform'), base + '.vrew'));
 }
-// 🔁 render + redo — 옛 완성물(.vrew · 업로드용 MP4 · 화이트보드 MP4)과 이 이름의 업로드 기록을 core/inbox.prepareRedo 에 넘긴다(판정·옮기기는 거기 한 곳)
+// 🔁 render + redo — 옛 완성물(.vrew · 업로드용 MP4)과 이 이름의 업로드 기록을 core/inbox.prepareRedo 에 넘긴다(판정·옮기기는 거기 한 곳)
 async function _inboxRedoPrep(sp, preset) {
   const YT = require('./core/youtube-upload');
   const base = _safeFolder(path.basename(sp).replace(/\.md$/i, ''));
   const vrew = path.join(computeOutRoot(sp, preset, 'longform'), base + '.vrew');
-  const wb = wbFinalDir(preset);
-  const files = [vrew, uploadMp4Path(base, preset, vrew), path.join(wb || path.dirname(vrew), base + '_whiteboard.mp4')];
-  const records = [...YT.recordsByName(base + '.mp4'), ...YT.recordsByName(base + '_whiteboard.mp4')];
+  const files = [vrew, uploadMp4Path(base, preset, vrew)];
+  const records = YT.recordsByName(base + '.mp4');
   return require('./core/inbox').prepareRedo({ scriptPath: sp, files, records, exists: (ch, v) => YT.videoExists(ch, v), markGone: (v) => YT.markGone(v) });
 }
 // 🔁 redo — 큐에 쉬고 있는 같은 대본의 옛 항목(만들거나 올리는 중이 아닌 것)을 뺀다 → _inboxOpen 이 고친 대본으로 새로 연다(옛 항목이 「완료」로 남아 _inboxPlan 이 건너뛰지 않게)
@@ -2315,15 +2313,14 @@ async function _inboxUploadOnly(list) {
       const base = resolvePreset(b.channel) || b.preset;
       if (!base || !base.ytChannelId) { fail(IB.REASON.noUploadCh, `채널 「${b.channel}」`); continue; }
       const preset = { ...base, ytAuto: true };
-      const isWb = require('./core/queue-channel').normOutTarget(preset.outTarget) === 'whiteboard';
       const ctx = { parsed: it.parsed, scriptPath: it.scriptPath, outRoot: it.outRoot || computeOutRoot(it.scriptPath, preset, 'longform') };
       const pr = it.parsed.projects[0];
-      const file = ytFileFor(pr, ctx, preset, isWb);
+      const file = ytFileFor(pr, ctx, preset);
       if (!fs.existsSync(file)) { fail(IB.REASON.noMp4, file); continue; }
       it.inbox = true; it.inboxUpload = true; it.upload = null;
       AUTO.items.set(_ibKey(b.scriptPath), { note: b.note, key: b.key, channel: b.channel, acceptedAt: IB.kst(), made: IB.kst(), upOnly: true });
       log(`📥 ⬆ 업로드만 — ${b.key} · 「${path.basename(file)}」 → 채널 「${b.channel}」 업로드 줄에 세웁니다(다시 만들지 않음)`);
-      enqueueYtUpload({ file, channelId: preset.ytChannelId, meta: ytMetaFor(pr, ctx, isWb ? null : preset), finish: ytFinishJob(ctx, preset), itemId: it.id });
+      enqueueYtUpload({ file, channelId: preset.ytChannelId, meta: ytMetaFor(pr, ctx, preset), finish: ytFinishJob(ctx, preset), itemId: it.id });
     } catch (e) { fail(IB.REASON.upFail, e.message); }
   }
   writeWorkspace();
@@ -2812,8 +2809,8 @@ function _safeFolder(name) {
 }
 function computeOutRoot(scriptPath, preset, mode) {
   const folder = _safeFolder(path.basename(scriptPath).replace(/\.md$/i, ''));
-  // 롱폼 출력폴더(outLong) 우선, 없으면 공용 outputFolder, 그것도 없으면 ./output
-  const outBase = (preset && (preset.outLong || preset.outputFolder)) || path.join(__dirname, 'output');
+  // 롱폼 출력폴더(outLong) 우선, 없으면 공용 outputFolder, 그것도 없으면 다운로드\프라이밍 롱폼(core/default-out · v1.0.94 — ⛔ 설치 폴더 안에 저장하지 않는다)
+  const outBase = (preset && (preset.outLong || preset.outputFolder)) || defaultOutBase();
   return path.join(outBase, folder);
 }
 // 📁 완성 파일 이름 앞에 종이책/전자책 표기(로이 2026-10-02 「완성파일의 파일명 앞에 [종이책], [전자책] 표기를 반드시」) — 뒤쪽(_내지.pdf·_표지.pdf·.epub)으로 찾는 곳(점검·등록)은 옛 이름 파일도 그대로 찾는다.
@@ -2833,7 +2830,7 @@ function bookOutRoot(scriptPath, preset, realScriptPath) {
   const fin = realScriptPath ? require('./core/book/work-folder').finishedDirFor(realScriptPath) : null;
   if (fin) return fin;
   const folder = _safeFolder(path.basename(scriptPath).replace(/\.md$/i, ''));
-  const outBase = (preset && (preset.outLong || preset.outputFolder)) || path.join(__dirname, 'output');
+  const outBase = (preset && (preset.outLong || preset.outputFolder)) || defaultOutBase();
   return path.join(outBase, '출판', folder);
 }
 // 편별 폴더: media-N(이미지+영상) · tts-N(음성) · subtitles-N(SRT). 루트에 <대본명>.vrew.
@@ -3770,24 +3767,18 @@ ipcMain.handle('import-vrew-audio', async (_e, args = {}) => {
   return { ok: okN > 0, results, dto: P.toDTO(S.parsed) };
 });
 
-// ── ✏ 화이트보드 MP4 (4단계 배선 · 2026-09-05) ─────────────────────────────────────
-//   흐름·정책은 core/whiteboard-pipeline.js 에 있다. 여기는 Electron 쪽 접착만: 레인 · 로그 · IPC.
-//   🔑 **관문(확인 팝업)은 없앴다**(로이 2026-09-16: "화이트보드 렌더 팝업이 굳이 필요가 없을듯해").
-//     누르면 그대로 만든다 — 계획을 미리 보고 싶으면 「📋 장면 계획」 버튼이 따로 있고, 진행은 로그에 남는다.
-//     ⚠ 관문 B 를 없애면 **확인 그림(preview-NN.png)도 만들지 않는다**(파이프라인이 gateB 가 있을 때만 만든다) —
-//       그만큼 렌더가 빨리 시작된다. 영역을 눈으로 보려면 whiteboard-N 폴더의 주석을 편집기로 연다.
 // 🎬 'mp4' = .vrew 를 만든 뒤 **Vrew 없이** 그 .vrew 를 읽어 유튜브 업로드용 MP4 로 굽는다(core/vrew-render.js).
 //   .vrew 는 그대로 남는다(백업·수정용). 로이 2026-09-23: "바로 유튜브업로드할수 있는 영상으로 만드는 메뉴".
-const OUT_TARGETS = new Set(['vrew', 'whiteboard', 'mp4']);
+const OUT_TARGETS = new Set(['vrew', 'mp4']);
 function normOutTarget(v) { return OUT_TARGETS.has(String(v)) ? String(v) : 'vrew'; }
 
 /**
- * 🎬 .vrew → 유튜브 업로드용 MP4. 저장 폴더 = 채널의 「유튜브 업로드」(비우면 윈도우 다운로드 폴더).
+ * 🎬 .vrew → 유튜브 업로드용 MP4. 저장 폴더 = 채널의 「MP4」(비우면 다운로드\프라이밍 롱폼 · core/default-out).
  * 어떤 경우에도 던지지 않는다 — 실패해도 .vrew 는 이미 있으므로 Vrew 로 마무리할 수 있다.
  */
-function uploadMp4Path(baseName, preset, vrewPath) {
-  const dir = String((preset && preset.outUpload) || '').trim() || defaultDownloadDir() || (vrewPath ? path.dirname(vrewPath) : S.outRoot);
-  return path.join(dir, `${baseName}.mp4`);
+function uploadMp4Path(baseName, preset) {
+  const dir = String((preset && preset.outUpload) || '').trim();
+  return dir ? path.join(dir, `${baseName}.mp4`) : require('./core/default-out').mp4Path(_downloadsForOut(), baseName);
 }
 // 📂 저장 폴더에 같은 이름의 MP4 가 이미 있으면 묻는다(로이 2026-10-01) — 기본 = 건너뛰기, 60초 안에 안 고르면 건너뛴다(자는 동안 큐가 멈추지 않게).
 //   「이번 큐의 나머지도 같게」를 켜면 그 큐 동안 다시 묻지 않는다(_mp4DupAll · run-batch 시작·끝에서 푼다).
@@ -3965,7 +3956,7 @@ let ytPending = 0;
 S.ytAbort = false;
 function ytSend(p) { try { win.webContents.send('yt-progress', p); } catch (_) {} }
 /** 한 편 → 업로드 메타(제목·설명·태그). 음성 길이로 챕터를 계산하므로 DTO 를 그 자리에서 만든다. */
-function ytMetaFor(pr, ctx = null, pausePreset = null) {   // pausePreset = 유튜브 MP4(.vrew 로 구운 것)일 때만 그 채널 — ⏸ 막간 쉼만큼 챕터 시각을 민다(화이트보드는 쉼이 없다)
+function ytMetaFor(pr, ctx = null, pausePreset = null) {   // pausePreset = 유튜브 MP4(.vrew 로 구운 것)일 때만 그 채널 — ⏸ 막간 쉼만큼 챕터 시각을 민다
   const parsed = ctx ? ctx.parsed : S.parsed;
   const scriptPath = ctx ? ctx.scriptPath : S.scriptPath;
   const dto = P.toDTO(parsed);
@@ -4309,17 +4300,13 @@ ipcMain.handle('yt-open-url', (_e, u) => {
 });
 // ⬆ 지금 대본의 MP4 를 올린다(자동 업로드를 끈 채널 · 실패 뒤 다시). MP4 는 이미 구워져 있어야 한다.
 /** 한 편의 업로드 파일 경로 — ⬆ 업로드(이 대본 · 큐 전체)가 같은 규칙을 쓴다. */
-function ytFileFor(pr, ctx, preset, isWb) {
+function ytFileFor(pr, ctx, preset) {
   const baseName = vrewBaseName(pr, ctx);
-  return isWb
-    ? path.join(wbFinalDir(preset) || ctx.outRoot, `${baseName}_whiteboard.mp4`)
-    : uploadMp4Path(baseName, preset, path.join(ctx.outRoot, `${baseName}.vrew`));
+  return uploadMp4Path(baseName, preset, path.join(ctx.outRoot, `${baseName}.vrew`));
 }
 ipcMain.handle('yt-upload-current', async (_e, args = {}) => {
   if (!S.parsed) throw new Error('대본을 먼저 여세요.');
   const YT = require('./core/youtube-upload');
-  const isWb = args.kind === 'whiteboard';   // ✏ 화이트보드 MP4 도 같은 버튼으로(v0.5.81)
-  const kindName = isWb ? '화이트보드 MP4' : 'MP4';
   // ⬆ 큐에 대본이 여럿이면 「큐 전체 / 이 대본만」을 묻는다(로이 2026-09-27: 하이디 12편을 칩마다 눌러 올려야 했다).
   const q = S.modes[S.mode];
   const qItems = (q && q.items) || [];
@@ -4341,9 +4328,9 @@ ipcMain.handle('yt-upload-current', async (_e, args = {}) => {
     const ctx = { parsed: S.parsed, scriptPath: S.scriptPath, outRoot: S.outRoot };
     let n = 0;
     for (const pr of S.parsed.projects) {
-      const file = ytFileFor(pr, ctx, preset, isWb);
-      if (!fs.existsSync(file)) throw new Error(`${kindName} 가 없습니다 — ④ 완성을 「${isWb ? '✏ 화이트보드 MP4' : '🎬 유튜브 MP4'}」로 두고 ⚡ 만들기를 먼저 하세요.\n(찾은 위치: ${file})`);
-      const meta1 = ytMetaFor(pr, ctx, isWb ? null : preset);
+      const file = ytFileFor(pr, ctx, preset);
+      if (!fs.existsSync(file)) throw new Error(`MP4 가 없습니다 — ④ 완성을 「🎬 유튜브 MP4」로 두고 ⚡ 만들기를 먼저 하세요.\n(찾은 위치: ${file})`);
+      const meta1 = ytMetaFor(pr, ctx, preset);
       // 🛡 같은 파일·같은 제목·유튜브 채널의 같은 제목 — 하나라도 있으면 묻는다(「한 번 더」를 고르면 force 로 통과)
       const dup = await YT.checkDuplicate({ channelId: chId, file, title: meta1.title });
       if (dup.warn) log(`⚠ ${dup.warn}`);
@@ -4370,11 +4357,11 @@ ipcMain.handle('yt-upload-current', async (_e, args = {}) => {
   }
 
   const { jobs, skipped, finishes } = planQueueUploads(qItems, {
-    headerPresetName: args.presetName, resolvePreset, kindName,
-    fileFor: (pr, ctx, preset) => ytFileFor(pr, ctx, preset, isWb),
+    headerPresetName: args.presetName, resolvePreset, kindName: 'MP4',
+    fileFor: (pr, ctx, preset) => ytFileFor(pr, ctx, preset),
     exists: (f) => fs.existsSync(f), findUploaded: (ch, f) => YT.findUploaded(ch, f),
   });
-  for (const j of jobs) enqueueYtUpload({ file: j.file, channelId: j.channelId, meta: ytMetaFor(j.pr, j.ctx, isWb ? null : j.preset), finish: ytFinishJob(j.ctx, j.preset), itemId: j.itemId || null });
+  for (const j of jobs) enqueueYtUpload({ file: j.file, channelId: j.channelId, meta: ytMetaFor(j.pr, j.ctx, j.preset), finish: ytFinishJob(j.ctx, j.preset), itemId: j.itemId || null });
   // 🧷 이미 올린 편은 다시 올리지 않고 마무리(썸네일 A · 재생목록)만 — 빠진 것만 채운다
   for (const f of finishes) enqueueYtUpload({ finishOnly: true, channelId: f.channelId, videoId: f.videoId, title: f.title, finish: ytFinishJob(f.ctx, f.preset) });
   log(`⬆ 큐 전체 업로드 — ${jobs.length}편 줄 세움${skipped.length ? ` · 건너뜀 ${skipped.length}편` : ''}`);
@@ -4407,70 +4394,6 @@ function planQueueUploads(items, o) {
   }
   return { jobs, skipped, finishes };
 }
-
-/** 한 편을 화이트보드 MP4 로. 게이트(음성·이미지 누락)는 호출부가 본다. 어떤 경우에도 던지지 않는다. */
-/** ✏ 화이트보드 완성물 폴더 — 채널 「화이트보드」 → 윈도우 다운로드 → ''(작업 폴더에 그대로). 렌더·⬆ 업로드가 같은 값을 쓴다. */
-function wbFinalDir(preset) { return String((preset && preset.outWhiteboard) || '').trim() || defaultDownloadDir() || ''; }
-async function runWhiteboardFor(pr, outRoot, { preset = null, force = false, captionMaxChars = 7, ctx = null } = {}) {
-  const WP = require('./core/whiteboard-pipeline');
-  const WCfg = require('./core/whiteboard-config');
-  const cfg = WCfg.load();
-  const conc = WCfg.effectiveConcurrency(cfg);
-  // 📁 완성물이 떨어질 곳 — 채널의 「화이트보드 출력」, 비어 있으면 **윈도우 다운로드 폴더**(로이 2026-09-16).
-  //   그것도 못 구하면 작업 폴더에 그대로 둔다(작업이 막히면 안 된다).
-  const finalDir = wbFinalDir(preset);
-  // 🎵 배경음악 — 채널 설정(.vrew·유튜브 MP4 와 같은 resolveBgm). 화이트보드는 음성 트랙에 섞는다.
-  //   runMakeAllCore 가 이미 골라 뒀으면(preset.bgm) 그대로 쓴다 — 다시 고르면 로그가 두 번 찍힌다.
-  const _bg = (preset && preset.bgm) || resolveBgm(preset || {}, ctx ? ctx.scriptPath : S.scriptPath, log).bgm;
-  const bgm = (_bg && _bg.enabled) ? { file: _bg.audioPath, volume: _bg.volume, loop: _bg.loop } : null;
-  try {
-    return await _runOnLanes(['whiteboard'], `${prLabel(pr)} 화이트보드 렌더`, () => WP.runWhiteboard(pr, outRoot, {
-      log, isAborted: () => S.abort, baseName: vrewBaseName(pr, ctx),
-      capLongEdge: cfg.capLongEdge, concurrency: conc, force, finalDir,
-      // 💬 자막 — .srt 는 언제나 내고, 굽기는 ⚙ 스위치를, 모양(글자·위치·폰트)은 **채널 설정**을 따른다.
-      captionMaxChars, burnSubtitle: cfg.subtitle !== false,
-      subtitleStyle: (preset && preset.wbSub) || null,
-      bgm,
-      onProgress: () => pushDtoUpdate(),
-    }));
-  } catch (e) { return { ok: false, error: e.message }; }
-}
-ipcMain.handle('get-whiteboard-config', () => require('./core/whiteboard-config').load());
-ipcMain.handle('set-whiteboard-config', (_e, patch) => require('./core/whiteboard-config').save(patch || {}));
-// 📋 장면 계획만 — 파이썬을 부르지 않는다(즉시). 관문 A 와 같은 문구를 보여 준다.
-ipcMain.handle('whiteboard-plan', async (_e, args = {}) => {
-  if (!S.parsed) throw new Error('대본을 먼저 여세요.');
-  const WP = require('./core/whiteboard-pipeline');
-  const WCfg = require('./core/whiteboard-config');
-  const cfg = WCfg.load();
-  const out = [];
-  for (const pr of S.parsed.projects) {
-    if (args.shortsNum && pr.shortsNum !== args.shortsNum) continue;
-    const plan = WP.planWhiteboard(pr, { capLongEdge: cfg.capLongEdge, concurrency: WCfg.effectiveConcurrency(cfg) });
-    for (const l of plan.lines) log(l);
-    out.push({ shortsNum: pr.shortsNum, lines: plan.lines, ok: plan.ok });
-    try {
-      await dialog.showMessageBox(win, {
-        type: 'info', title: '📋 화이트보드 장면 계획', message: `장면 ${plan.scenes.length}개 · 총 ${WP.fmtDur(plan.totalSec)} · 렌더 약 ${WP.fmtDur(plan.estimateSec)} 예상`,
-        detail: plan.lines.join('\n'), buttons: ['확인'], noLink: true,
-      });
-    } catch (_) {}
-  }
-  return out;
-});
-// ✏ 렌더 — **전 과정**이다: 음성(TTS) → 이미지 → 화이트보드 렌더.
-//   🔴 예전엔 4단계(렌더)만 해서, 음성·이미지가 없으면 「이미지 미생성」 팝업만 띄우고 아무것도 만들지
-//     않았다(로이 2026-09-16: "렌더를 누르면 TTS·이미지 작업이 진행되고 렌더가 진행되어야지").
-//   🔑 1~3단계를 여기 복제하지 않는다 — `runMakeAllCore` 가 그 순서·게이트·이상 이미지 재생성·
-//     절전 차단·로그를 이미 갖고 있다. 두 벌로 두면 반드시 갈라진다(이 저장소의 단골 사고).
-//     여기서는 **출력만 화이트보드로 고정**한다.
-//   ⚠ TTS 를 돌리므로 `enqueueTtsJob`(직렬 큐)을 반드시 거친다 — 안 그러면 다른 TTS 작업과 겹쳐
-//     공용 TTS 매니저가 깨진다(v0.2.57 사고).
-ipcMain.handle('whiteboard-build', (_e, args = {}) => { const _it = activeItem(); return enqueueTtsJob('화이트보드 렌더', async () => {   // 🎬 누른 순간의 대본(줄을 서는 사이 다른 대본을 골라도)
-  if (!S.parsed && !_it) throw new Error('대본을 먼저 여세요.');
-  await makeRun(_it, () => runMakeAllCore({ ...args, outTarget: 'whiteboard', outMode: 'full', openVrew: args.openVrew !== false }));   // 🎬 제작 칸
-  return S.parsed ? P.toDTO(S.parsed) : null;
-}); });
 
 ipcMain.handle('export-vrew', async (_e, args = {}) => {
   if (!S.parsed) throw new Error('대본을 먼저 여세요.');
@@ -6599,6 +6522,22 @@ ipcMain.handle('clear-asset', (_e, args = {}) => {
 function defaultDownloadDir() {
   try { const d = app.getPath('downloads'); return d && fs.existsSync(d) ? d : ''; } catch (_) { return ''; }
 }
+// 📁 채널에 저장 폴더를 정하지 않았을 때의 결과물 폴더 = 다운로드\프라이밍 롱폼(core/default-out · v1.0.94).
+//   🧪 시험(PM_UI_SMOKE)은 임시 폴더로 — 로이의 진짜 다운로드 폴더에 시험 결과물을 쌓지 않는다.
+function _downloadsForOut() {
+  if (process.env.PM_UI_SMOKE) return path.join(os.tmpdir(), 'priming-smoke-downloads');
+  return defaultDownloadDir() || path.join(os.homedir(), 'Downloads');
+}
+function defaultOutBase() { return require('./core/default-out').baseDir(_downloadsForOut()); }
+// 📁 옛 기본값(설치 폴더 안 resources\app\output)에 쌓인 결과물을 새 폴더로 — 설치본에서 켤 때 한 번(없으면 아무것도 안 한다)
+function migrateInstallOutput() {
+  const home = path.join(os.homedir(), '.priming-maker');
+  const list = (d) => { try { return fs.readdirSync(d).filter((n) => /\.json$/i.test(n)).map((n) => path.join(d, n)); } catch (_) { return []; } };
+  return require('./core/default-out').migrate({
+    from: path.join(__dirname, 'output'), to: defaultOutBase(), log, writeText: writeScriptAtomic,
+    jsonFiles: () => [...list(path.join(home, 'projects')), ...list(path.join(home, 'saves')), ...['workspace.json', 'workspace.last.json'].map((n) => path.join(home, n)).filter((f) => fs.existsSync(f))],
+  }).then((r) => { if (r.moved) log(`📁 프로그램 폴더 안에 있던 결과물 ${r.moved}개를 「${defaultOutBase()}」 로 옮겼습니다(작업본 ${r.rewritten}개의 경로도 고침)`); return r; });
+}
 // 📁 모든 채널 공통 폴더(로이 2026-10-14 — 채널편집 「대본 PDF」·「URL 받기」를 ⚙ 설정 → 📁 폴더로 옮김).
 //   채널 값(outReader·downloadFolder)은 더 이상 읽지 않는다(파일에는 남아 있다). 비우면 윈도우 「다운로드」 폴더.
 const APP_FOLDERS_FILE = () => path.join(os.homedir(), '.priming-maker', 'app-folders.json');
@@ -6646,14 +6585,14 @@ function _madeSfxItems() {
     return out;
   } catch (_) { return []; }
 }
-ipcMain.handle('get-app-folders', () => ({ ...loadAppFolders(), def: defaultDownloadDir(), thumbsDef: thumbRoot(true) }));
+ipcMain.handle('get-app-folders', () => ({ ...loadAppFolders(), def: defaultDownloadDir(), outDef: defaultOutBase(), thumbsDef: thumbRoot(true) }));
 ipcMain.handle('save-app-folders', (_e, patch = {}) => {
   const cur = loadAppFolders();
   for (const k of ['reader', 'download', 'thumbs', 'media', 'sfx']) if (typeof patch[k] === 'string') cur[k] = patch[k].trim();
   fs.mkdirSync(path.dirname(APP_FOLDERS_FILE()), { recursive: true });
   fs.writeFileSync(APP_FOLDERS_FILE(), JSON.stringify(cur, null, 2), 'utf8');
   log(`📁 공통 폴더 저장 — 대본 PDF: ${cur.reader || '(다운로드)'} · URL 받기: ${cur.download || '(다운로드)'} · 썸네일: ${cur.thumbs || thumbRoot(true) || '(없음)'}`);
-  return { ...cur, def: defaultDownloadDir(), thumbsDef: thumbRoot(true) };
+  return { ...cur, def: defaultDownloadDir(), outDef: defaultOutBase(), thumbsDef: thumbRoot(true) };
 });
 // 🖼 로그 상자 🖼 탭 — 지금 보는 대본의 썸네일(최대 4장 · 읽기만)
 ipcMain.handle('list-thumbs', async () => {
@@ -6766,10 +6705,7 @@ ipcMain.handle('thumb-edit-restore', async (_e, a = {}) => {
 ipcMain.handle('get-preset-detail', (_e, name) => {
   const all = require('./tts/preset-store').loadAll();
   const p = all.find((x) => x.name === name) || null;
-  // 다운로드 폴더를 한 번도 안 정한 채널이면 **윈도우 다운로드 폴더를 기본값으로 보여준다**
-  // (채널편집에서 그대로 저장되거나, 사용자가 다른 폴더로 바꾸면 그 값이 저장된다).
-  // ✏ 화이트보드 출력도 같은 규칙 — 비어 있으면 다운로드 폴더가 기본값이다(로이 2026-09-16).
-  return p ? { ...p, outWhiteboard: p.outWhiteboard || defaultDownloadDir(), outUpload: p.outUpload || defaultDownloadDir() } : null;
+  return p ? { ...p } : null;   // 📁 빈 저장 폴더는 비운 채로 준다 — 화면이 기본 폴더(get-app-folders 의 outDef)를 칸 안에 흐리게 보여 준다(v1.0.94)
 });
 ipcMain.handle('save-preset', (_e, args = {}) => {
   const store = require('./tts/preset-store');
@@ -8570,12 +8506,11 @@ async function runMakeAllBody(opts = {}) {
   const styleId = effStyleId(_styleArg);   // 🎨 대본 화풍 우선(큐에서 헤더 화풍이 와도 이 대본의 🎨 줄이 이긴다)
   // 🔁 옛 도구 값 → AI 이미지·AI 영상·「없음」(v0.9.92 · core/engine-migrate) — 아래 레인·파이프라인 판정이 바뀐 값을 보게 맨 앞에서
   const engine = _migImg(_engineArg), videoEngine = _migVid(_videoArg);
-  // ✏ 완성물 종류 — 'vrew'(기본) | 'whiteboard'(손그림 MP4). 4단계에서만 갈라진다(1~3단계는 같다).
+  // 완성물 종류 — 'vrew'(기본) | 'mp4'. 4단계에서만 갈라진다(1~3단계는 같다).
   const outTarget = normOutTarget(opts.outTarget);
   // 🔴 출력 방식 — 「전체 / 🎤 음성만 / 🖼 화면만」. 게이트뿐 아니라 **단계 자체를 건너뛴다**:
   //   게이트만 풀면 쓰지도 않을 TTS(수십 분)·이미지를 다 만들고 버리게 된다.
-  //   ✏ 화이트보드는 음성·그림이 둘 다 필요하므로 **늘 전체**다(⚡ 만들기로 버튼을 통일하며 옛 ✏ 렌더의 강제를 여기로 옮겼다).
-  const outMode = outTarget === 'whiteboard' ? 'full' : normOutMode(opts.outMode);
+  const outMode = normOutMode(opts.outMode);
   const skipTts = (outMode === 'visual');    // 화면만 → 음성은 Vrew 에서 만든다
   const skipVisual = (outMode === 'audio');  // 음성만 → 이미지·비디오를 만들지 않는다
   if (outMode !== 'full') log(`⚙ 출력 방식: ${outModeLabel(outMode)}`);
@@ -8628,16 +8563,14 @@ async function runMakeAllBody(opts = {}) {
     try { return !!require('./core/comfy-video').loadConfig().cloud; } catch { return false; }
   })();
   const _pipeBase = !dry;
-  // 🔑 화이트보드는 **그룹 이미지만** 쓴다(영상 트랙이 없다) → 비디오를 만들면 시간·크레딧만 버린다.
-  const _wbTarget = (outTarget === 'whiteboard');
-  const videoPipeline = _pipeBase && !_wbTarget && comfyVideoPipeline;
+  const videoPipeline = _pipeBase && comfyVideoPipeline;
   const needTtsForVideo = true; // 그룹 TTS 길이로 영상 길이를 정함
   let ttsStageDone = false, imageStageDone = false;
   const vidSel = VSel.normSel(_vidSelArg);
   _mk = _mkStart(projects, { fromNum, toNum, sel: vidSel }, parsed.fileTitle || '', {
     tts: skipTts ? 'Vrew 에서' : '',
     image: skipVisual ? '음성만 출력' : '',
-    video: skipVisual ? '음성만 출력' : _wbTarget ? '화이트보드는 그림만' : videoEngine === 'none' ? '비디오 없음' : '',
+    video: skipVisual ? '음성만 출력' : videoEngine === 'none' ? '비디오 없음' : '',
   });
 
   const ttsStage = async () => {
@@ -8789,8 +8722,6 @@ async function runMakeAllBody(opts = {}) {
   // ── 3단계: 비디오 일괄 생성 (videoEngine='none'이면 비디오 없이 이미지만 사용) ──
   if (skipVisual) {
     log('🎬 3단계 — 비디오 건너뜀 (음성만 출력)');
-  } else if (_wbTarget) {
-    log('🎬 3단계 — 화이트보드는 그룹 이미지만 씁니다 — 비디오 건너뜀 (시간·크레딧 절약)');
   } else if (videoEngine === 'none') {
     log('🎬 3단계 — 비디오 없음(이미지만) — 건너뜀');
   } else if (videoPipeline) {
@@ -8822,16 +8753,12 @@ async function runMakeAllBody(opts = {}) {
 
   // ── 4단계: .vrew 일괄 생성. (중단 시엔 .vrew 생성·이후 작업 모두 생략 — 사용자가 멈췄으면 뒤 작업 안 함) ──
   if (!S.abort) {
-    const wbHere = (outTarget === 'whiteboard');
-    if (wbHere && outMode !== 'full') log('⚠ 화이트보드는 음성·화면이 모두 필요합니다 — 출력 방식이 「전체」가 아니라 .vrew 로 만듭니다');
-    const wbGo = wbHere && outMode === 'full';
     // 🎬 유튜브 MP4 — 음성·화면이 다 있어야 올릴 수 있는 영상이 된다. 「음성만/화면만」이면 .vrew 만 만든다.
     const mp4Here = (outTarget === 'mp4');
     if (mp4Here && outMode !== 'full') log('⚠ 유튜브 MP4 는 음성·화면이 모두 필요합니다 — 출력 방식이 「전체」가 아니라 .vrew 만 만듭니다');
     const mp4Go = mp4Here && outMode === 'full';
-    if (_mk) { _mk.note(wbGo ? '✏ 화이트보드 MP4' : mp4Go ? '.vrew → 🎬 유튜브 MP4' : '.vrew'); _mk.begin('out'); }
-    log(wbGo ? '📦 4단계 — ✏ 화이트보드 MP4 렌더… (장면 렌더 → 음성 → 자막)'
-      : mp4Go ? '📦 4단계 — .vrew 생성 → 🎬 유튜브 MP4 렌더…'
+    if (_mk) { _mk.note(mp4Go ? '.vrew → 🎬 유튜브 MP4' : '.vrew'); _mk.begin('out'); }
+    log(mp4Go ? '📦 4단계 — .vrew 생성 → 🎬 유튜브 MP4 렌더…'
       : `📦 4단계 — .vrew 일괄 생성…${outMode !== 'full' ? ` (${outModeLabel(outMode)})` : ''}`);
     await capMarksEnsure(parsed);   // ✂🤖 자막 끊어 읽기 — 이 대본 것을 마저 받고 붙인다(못 받으면 규칙대로)
     // 🔎 마지막 방어선 — 실제 파일을 다시 훑어 검정·노이즈면 비우고 **그 그룹만 순차로 다시 만든다**.
@@ -8872,7 +8799,7 @@ async function runMakeAllBody(opts = {}) {
     const noTts = [];
     for (const pr of projects) {
       if (S.abort) break;
-      if (!dry && !skipVisual && !wbGo && videoEngine !== 'none') {
+      if (!dry && !skipVisual && videoEngine !== 'none') {
         const missing = rangeNums(pr, fromNum, toNum, vidSel).filter((n) => !hasVideoFile(pr.groups.find((g) => g.num === n) || {}));
         if (missing.length) { outputIncomplete = `영상 미생성 그룹 ${missing.length}개 (G${missing.join(', G')})`; log(`⛔ ${prLabel(pr)} — ${outputIncomplete} → 최종 출력 보류`); continue; }
       }
@@ -8891,18 +8818,6 @@ async function runMakeAllBody(opts = {}) {
       }
       if (S.abort) break;
       await ensureBgmAiPick(preset, scriptPath, pr, log);   // 🎵🤖 AI 선곡(채널이 켠 때만 · 이미 고른 곡이 있으면 묻지 않는다)
-      if (wbGo) {
-        // 게이트(위 두 개)는 .vrew 와 같은 것을 이미 통과했다. 확인 팝업은 없다(누르면 바로 만든다).
-        const wr = await runWhiteboardFor(pr, outRoot, { preset, captionMaxChars, ctx: runCtx });
-        if (wr.ok) {
-          if (openVrew) { try { shell.openPath(wr.output); } catch (_) {} }
-          // ⬆ 화이트보드 MP4 도 채널의 「업로드채널」로 비공개 업로드(v0.5.81 로이) — 🔴 음성 얹기가 실패한 **무음 영상은 올리지 않는다**.
-          if (wr.hasAudio) { try { maybeAutoUpload(pr, wr.output, preset, runCtx); } catch (e) { log(`⚠ 유튜브 업로드 준비 실패: ${e.message}`); } }
-          else if (preset && preset.ytAuto) log(`⏭ 유튜브 업로드 건너뜀 — 화이트보드 MP4 에 음성이 없습니다(${wr.audioError || '음성 얹기 실패'})`);
-        }
-        else { outputIncomplete = wr.error || '화이트보드 제작 미완료'; if (wr.cancelled) S.abort = true; log(`✗ ${prLabel(pr)} 화이트보드 실패 — ${outputIncomplete}`); }
-        continue;
-      }
       let ep = preset;
       if (ep && captionStyle) ep = { ...ep, captionStyle: { ...(ep.captionStyle || {}), ...captionStyle } };
       ep = resolveAiNotice(ep, aiNotice); // 사용자 선택(작업바 체크박스)
@@ -10403,14 +10318,14 @@ ipcMain.handle('video-group', async (_e, args = {}) => {
 //                  실제 로그: `⬆ [1/3] G1` 이 도는 중에 `⬆ [1/4] G1` 이 또 시작됐다. GPU 없는 PC 에선 치명적.
 //                  ⚠ **localGpu 를 잡지 않는다** — make-all 이 이미 그 레인을 쥔 채 내부에서 부르므로
 //                    자기 자신을 기다려 교착된다(enqueueImageJob 과 같은 규칙).
-const _LANES = { tts: Promise.resolve(), image: Promise.resolve(), localGpu: Promise.resolve(), upscale: Promise.resolve(), whiteboard: Promise.resolve() };
-const _lanePending = { tts: 0, image: 0, localGpu: 0, upscale: 0, whiteboard: 0 };
+const _LANES = { tts: Promise.resolve(), image: Promise.resolve(), localGpu: Promise.resolve(), upscale: Promise.resolve() };
+const _lanePending = { tts: 0, image: 0, localGpu: 0, upscale: 0 };
 function _runOnLanes(lanes, label, fn) {
   const prev = lanes.map((k) => _LANES[k]);
   for (const k of lanes) _lanePending[k]++;
   const busy = lanes.filter((k) => _lanePending[k] > 1);
   if (busy.length) {
-    const ko = { tts: 'TTS', image: '이미지', localGpu: '내 PC GPU', upscale: '영상 업스케일', whiteboard: '화이트보드 렌더' };
+    const ko = { tts: 'TTS', image: '이미지', localGpu: '내 PC GPU', upscale: '영상 업스케일' };
     log(`⏳ ${label} — ${busy.map((k) => ko[k]).join('·')} 작업이 끝난 뒤 시작합니다 (앞에 ${Math.max(...busy.map((k) => _lanePending[k])) - 1}건)`);
   }
   const p = Promise.allSettled(prev).then(() => withAwake(label, () => { const ctx = workContext.getStore(); if (ctx) ctx.start(); return fn(); }));
@@ -15444,12 +15359,11 @@ if (ED.has('book')) require('./core/book/resubmit-ipc').install({
   log,
 });
 ipcMain.handle('open-folder', async (_e, args = {}) => {
-  // 📁 ④ 완성의 「출력폴더」 = 고른 완성물 종류의 폴더(v0.8.7 · 로이) — .vrew = 대본 출력 폴더 · 🎬 유튜브 MP4 = 채널 「저장 폴더」(없으면 다운로드) · ✏ 화이트보드 = 화이트보드 폴더
+  // 📁 ④ 완성의 「출력폴더」 = 고른 완성물 종류의 폴더(v0.8.7 · 로이) — .vrew = 대본 출력 폴더 · 🎬 유튜브 MP4 = 채널 「MP4」 폴더(없으면 다운로드\프라이밍 롱폼)
   const t = args && args.target;
-  const preset = (t === 'mp4' || t === 'whiteboard') ? resolvePreset((args && args.presetName) || null) : null;
+  const preset = t === 'mp4' ? resolvePreset((args && args.presetName) || null) : null;
   let dir = S.outRoot;
-  if (t === 'mp4') dir = String((preset && preset.outUpload) || '').trim() || defaultDownloadDir() || S.outRoot;
-  else if (t === 'whiteboard') dir = wbFinalDir(preset) || S.outRoot;
+  if (t === 'mp4') dir = String((preset && preset.outUpload) || '').trim() || defaultOutBase();
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
   shell.openPath(dir);

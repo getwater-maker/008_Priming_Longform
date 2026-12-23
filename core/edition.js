@@ -44,8 +44,6 @@ const FEATURES = {
   order:        { label: '🤖 2.0 무인 제작', editions: S, files: ['tools/order.js', 'core/order-contract.js', 'core/channel-register.js'] },
   book:         { label: '📖 출판', editions: S, files: ['core/book/'], channels: [/^book-/, /^open-book-/] },
   remotion:     { label: '🎬 리모션', editions: S, files: ['core/tsv-tts.js', 'core/tsv-images.js', 'core/remotion-export.js', 'core/audio-trim.js', 'tsv-tts.js'], channels: [/^remotion-/] },
-  // ⚠ core/whiteboard-subtitle.js 는 남긴다 — MP4 렌더러(이중 자막 SRT 읽기)가 같이 쓴다
-  whiteboard:   { label: '✏ 화이트보드', editions: S, files: ['core/whiteboard-annotation.js', 'core/whiteboard-audio.js', 'core/whiteboard-config.js', 'core/whiteboard-pipeline.js', 'core/whiteboard-render.js', 'core/whiteboard-scenes.js', 'whiteboard/'], channels: [/^whiteboard-/, /^(get|set)-whiteboard-config$/] },
   // ⚠ core/roy-marks.js 는 남긴다 — 대본 파서(longform-parser)·DTO 가 🟥·🟨 줄을 읽는다
   royBank:      { label: '🟥 경험은행', editions: S, files: ['core/roy-bank.js'], channels: [/^roy-/] },
   thumbEdit:    { label: '🖼 썸네일 편집기', editions: S, files: ['core/thumb-edit.js', 'core/thumb-find.js'], channels: [/^thumb-edit-/, /^list-thumbs$/], reply: { files: [], msg: '' } },

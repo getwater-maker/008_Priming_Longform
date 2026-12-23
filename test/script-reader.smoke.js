@@ -107,7 +107,7 @@ const cleanup = () => { for (const f of [MD, SNAP]) { try { fs.rmSync(f, { force
 
     // 🖼 첫 그룹에 그림을 붙여 둔다 — 문장을 고쳐도 그림이 남아야 한다(로이 2026-09-25)
     const g1 = Number(await doc.locator('p[data-key]').first().getAttribute('data-g'));
-    const PNG = path.join(ROOT, 'whiteboard', 'assets', 'drawing-hand.png');
+    const PNG = path.join(ROOT, 'test', 'fixtures', 'drawing-hand.png');
     const pickFile = (fp) => app.evaluate(({ dialog }, fp) => { dialog.showOpenDialog = async () => (fp ? { canceled: false, filePaths: [fp] } : { canceled: true, filePaths: [] }); }, fp);
     await pickFile(PNG);
     await win.evaluate((g) => window.api.attachAsset({ shortsNum: 1, groupNum: g }), g1);

@@ -11,7 +11,7 @@
  * 테스트: test/channel-voice.test.js
  */
 
-const normOutTarget = (v) => (v === 'whiteboard' || v === 'mp4' ? v : 'vrew');
+const normOutTarget = (v) => (v === 'mp4' ? v : 'vrew');
 
 /** 대본 채널 preset · 헤더 채널 이름 → 덮어쓸 값({} = 헤더 값 그대로) */
 function channelOverrides(preset, headerName) {

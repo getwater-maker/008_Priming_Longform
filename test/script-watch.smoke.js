@@ -56,7 +56,7 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
     const dtoNow = async () => { await pickFile(null); return win.evaluate(() => window.api.attachAsset({ shortsNum: 1, groupNum: 1 })); };
     const d0 = await dtoNow();
     const g2 = d0.projects[0].cuts[1].num;
-    await pickFile(path.join(ROOT, 'whiteboard', 'assets', 'drawing-hand.png'));
+    await pickFile(path.join(ROOT, 'test', 'fixtures', 'drawing-hand.png'));
     await win.evaluate((g) => window.api.attachAsset({ shortsNum: 1, groupNum: g }), g2);
     await win.waitForTimeout(2500);   // 자동저장(스냅샷)까지
 
@@ -83,7 +83,7 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
     ok(!fs.readFileSync(MD, 'utf8').includes('덮으면 안 됨'), '⑤ 대본(.md)은 그대로');
 
     // ④ 📄 대본 보기가 열려 있을 때 밖에서 고치면 새로 그리고 알린다
-    await menu(win, 'caption');
+    await menu(win, 'home');
     await win.locator('[data-testid="reader-open"]').click();
     const R = win.locator('[data-testid="script-reader"]');
     await R.waitFor({ timeout: 5000 });

@@ -27,7 +27,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
     const grp = win.locator('.hgroup:has(.glabel:has-text("④ 완성"))');
     const sel = grp.locator('select').first();
     const values = await sel.locator('option').evaluateAll((os) => os.map((o) => o.value));
-    ok(values.join(',') === 'vrew,whiteboard,mp4', `선택지 3개 (${values.join(', ')})`);
+    ok(values.join(',') === 'vrew,mp4', `선택지 2개 (${values.join(', ')})`);
     const orig = await sel.inputValue();
 
     // [2] 버튼 통일(2026-09-24) — 🎬 MP4 굽기·✏ 렌더·💾 .vrew 는 없고 ⚡ 만들기 하나가 선택대로 낸다
@@ -38,13 +38,9 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
       ok(await win.locator(`button:has-text("${t}")`).count() === 0, `「${t}」 버튼이 없다(⚡ 만들기로 통일)`);
     }
     ok(await win.locator('.menubar button:has-text("⚡ 만들기")').count() === 1, '「⚡ 만들기」 하나(메뉴 줄 오른쪽 — 늘 보임)');
-    await sel.selectOption('whiteboard');
-    await win.waitForTimeout(300);
-    ok(await win.locator('button:has-text("✏ 렌더")').count() === 0, '화이트보드를 골라도 ✏ 렌더 없음');
-    ok(await grp.locator('button:has-text("📋 장면 계획")').count() === 1, '화이트보드면 「📋 장면 계획」(미리보기)은 남는다');
     await sel.selectOption(orig);
 
-    // [3] 채널편집 — 📁 폴더 「유튜브 업로드」 칸(기본값 = 다운로드) · 🖼 제작 도구 「출력」 선택지
+    // [3] 채널편집 — 📁 폴더 「MP4」 칸(기본값 = 다운로드\\프라이밍 롱폼) · 🖼 제작 도구 「출력」 선택지
     await win.click('button[title^="채널(프리셋)"]');
     await win.waitForTimeout(700);
     const card = win.locator('.modal-card').filter({ hasText: '폴더' }).first();
@@ -52,8 +48,10 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
     await win.waitForTimeout(300);
     const row = card.locator('.frow:has(label:text-is("MP4"))');
     ok(await row.count() === 1, '📁 폴더 탭에 「MP4」 칸');
-    const v = await row.locator('input').inputValue().catch(() => '');
-    ok(/Downloads|다운로드/i.test(v) || v.length > 3, `기본값이 채워져 있다 (${v})`);
+    const v = await row.locator('input').evaluate((e) => e.value || e.placeholder).catch(() => '');
+    ok(v.length > 3 && !/resources|\\app\\output/.test(v), `저장 자리가 보인다 (${v})`);
+    const v2 = await card.locator('.frow:has(label:text-is("Vrew출력")) input').getAttribute('placeholder');
+    ok(/^비우면 .*프라이밍 롱폼 —/.test(v2 || ''), `빈 칸에는 기본 폴더(다운로드\\프라이밍 롱폼)가 보인다 (${v2})`);
     ok(await row.locator('button:has-text("찾기")').count() === 1, '「찾기」 버튼');
     await card.locator('button:has-text("🖼")').first().click();
     await win.waitForTimeout(300);

@@ -105,7 +105,7 @@ function checkDir(dir, m) {
     for (const id of ['gpuTemp', 'localQwen', 'charSheets', 'ytCookie']) ok(main.includes(`feat('${id}')`), `feat('${id}') 로 판정`);
     ok(/features: ED\.features\(isOwner\)/.test(main), 'licPublic 이 features 를 싣는다');
     const app = fs.readFileSync(path.join(ROOT, 'renderer', 'src', 'App.jsx'), 'utf8');
-    for (const id of ['book', 'remotion', 'whiteboard', 'thumbEdit', 'todayScripts', 'charSheets', 'localQwen', 'monitorOff']) ok(app.includes(`feat('${id}')`), `화면이 feat('${id}') 로 가른다`);
+    for (const id of ['book', 'remotion', 'thumbEdit', 'todayScripts', 'charSheets', 'localQwen', 'monitorOff']) ok(app.includes(`feat('${id}')`), `화면이 feat('${id}') 로 가른다`);
     const boot = fs.readFileSync(path.join(ROOT, 'bootstrap.js'), 'utf8');
     ok(/EDITION/.test(boot) && /app\.exit\(3\)/.test(boot), 'bootstrap — 판매판이면 무인 입구 거절');
     // v1.0.35 — 로그인 전 판매판 업데이트 · 다른 판 적용 금지 · 「다시 확인」이 요금 목록도

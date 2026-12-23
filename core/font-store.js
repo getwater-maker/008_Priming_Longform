@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * font-store.js — 자막 글꼴 찾기·변환 (2026-09-25, 로이: 자막 서식 = Vrew 와 같은 글꼴을 MP4·화이트보드에도).
+ * font-store.js — 자막 글꼴 찾기·변환 (2026-09-25, 로이: 자막 서식 = Vrew 와 같은 글꼴을 MP4 에도).
  *
  * 🔑 Vrew 의 글꼴 표기는 「글꼴 파일 이름표의 가족 이름 + `-Vrew_` + 굵기」다(실측 — 교보 손글씨 2025 = typographic family
  *   "Kyobo Handwriting 2025" · OS/2 weight 400 → `Kyobo Handwriting 2025-Vrew_400`). 그래서 **파일을 열어 이름표를 읽으면**
