@@ -74,6 +74,30 @@ function _dropIndex(file, gone, started) {
   } catch (_) {}   // 색인이 남아도 get 이 파일 실재를 확인하므로 틀린 재활용은 없다
 }
 
+// 🧹 .vrew 만들기가 임시 폴더에 남긴 것 — v1.0.93 부터는 만들기가 스스로 지운다(vrew-builder 의 workDir).
+//   여기서는 옛 판이 쌓아 둔 MP3 사본과, 만드는 도중 꺼져서 남은 작업 폴더만 치운다. 남의 임시 파일은 이름으로 거른다.
+const LEFT_MP3 = /^pf_tts_[0-9a-z-]+\.mp3$/i;
+const LEFT_DIR = /^vrew_build_(\d{13}|[0-9a-z]{6})$/i;
+async function pruneBuildLeftovers({ days = KEEP_DAYS, now = Date.now(), dir = require('os').tmpdir() } = {}) {
+  const out = { files: 0, bytes: 0, dirs: 0 };
+  const lim = now - days * DAY;
+  let list;
+  try { list = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (_) { return out; }
+  const files = list.filter((e) => e.isFile() && LEFT_MP3.test(e.name));
+  for (let i = 0; i < files.length; i += STAT_BATCH) {
+    await Promise.all(files.slice(i, i + STAT_BATCH).map(async (e) => {
+      const p = path.join(dir, e.name);
+      try { const st = await fs.promises.stat(p); if (st.mtimeMs < lim) { await fs.promises.unlink(p); out.files++; out.bytes += st.size; } } catch (_) {}
+    }));
+  }
+  for (const e of list) {
+    if (!e.isDirectory() || !LEFT_DIR.test(e.name)) continue;   // 연결 폴더(정션)는 isDirectory 가 거짓이라 건너뛴다
+    const p = path.join(dir, e.name);
+    try { if ((await fs.promises.stat(p)).mtimeMs < lim) { await fs.promises.rm(p, { recursive: true, force: true }); out.dirs++; } } catch (_) {}
+  }
+  return out;
+}
+
 let _running = null;
 /** 두 캐시를 정리하고 한 줄 로그. 이미 도는 중이면 그 결과를 같이 기다린다. */
 function pruneAll({ log = () => {}, days = KEEP_DAYS } = {}) {
@@ -85,9 +109,14 @@ function pruneAll({ log = () => {}, days = KEEP_DAYS } = {}) {
       log(`🧹 캐시 정리 — ${days}일 넘게 안 쓴 그림·영상 ${media.files.toLocaleString()}개 · 음성 ${tts.files.toLocaleString()}개를 지웠습니다`
         + `(${((media.bytes + tts.bytes) / 1024 ** 3).toFixed(1)}GB). 출력 폴더의 그림·음성은 그대로입니다.`);
     }
-    return { media, tts };
+    const left = await pruneBuildLeftovers({ days });
+    if (left.files + left.dirs) {
+      log(`🧹 임시 파일 정리 — 예전에 .vrew 를 만들고 남은 음성 사본 ${left.files.toLocaleString()}개(${(left.bytes / 1024 ** 3).toFixed(1)}GB)`
+        + `${left.dirs ? ` · 작업 폴더 ${left.dirs}개` : ''}를 지웠습니다.`);
+    }
+    return { media, tts, left };
   })().finally(() => { _running = null; });
   return _running;
 }
 
-module.exports = { KEEP_DAYS, touch, pruneDir, pruneAll };
+module.exports = { KEEP_DAYS, touch, pruneDir, pruneBuildLeftovers, pruneAll };

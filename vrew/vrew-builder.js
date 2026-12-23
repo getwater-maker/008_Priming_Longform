@@ -78,7 +78,7 @@ function _peakDb(src) {
 // 기존엔 빌드 루프에서 spawnSync 로 1개씩 직렬 변환 → 366개면 ~9분. 이걸 비동기 spawn 병렬로
 // 바꿔 수십 초로 단축 + 변환 중 메인 스레드가 양보되어 진행률 UI 도 갱신됨. (MP3 출력 유지 = 형식 안전)
 // 🔉 볼륨(s.vol)이 있는 문장은 wav 가 아니어도(mp3) 여기서 gain 을 얹어 새 MP3 로 만든다(효과 ④ · 1 초과는 피크 여유 안에서만).
-async function preConvertWavsToMp3(sentences, log, concurrency = 8) {
+async function preConvertWavsToMp3(sentences, log, workDir, concurrency = 8) {
   const { spawn } = require('child_process');
   const map = new Map();
   if (!_ffmpegPath || !fs.existsSync(_ffmpegPath)) return map;  // ffmpeg 없으면 루프가 wav 그대로 폴백
@@ -110,7 +110,7 @@ async function preConvertWavsToMp3(sentences, log, concurrency = 8) {
       if (g.capped) log(`[Vrew] ⚠ 컷${j.num} 볼륨 ${Math.round(j.vol * 100)}% → ${Math.round(gain * 100)}% (원음 피크 ${isFinite(peak) ? peak.toFixed(1) + ' dB' : '측정 실패'} — 찌그러지지 않는 만큼만 키웁니다)`);
     }
     return new Promise((resolve) => {
-      const mp3Path = path.join(os.tmpdir(), `pf_tts_${sid()}.mp3`);
+      const mp3Path = path.join(workDir, `pf_tts_${sid()}.mp3`);
       let p;
       try {
         p = spawn(_ffmpegPath, [
@@ -743,7 +743,15 @@ async function addBgmTrack(pj, bgm, totalDurationSec, mediaZip, log, introClipId
   return { mid, tid, aid, intro: _intro };
 }
 
-async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
+// 🧹 만드는 동안의 임시 파일(문장 MP3 사본 · zip 재료)은 모두 이 작업 폴더 하나에 두고, 되든 실패하든 끝나면 통째로 지운다.
+//   옛 코드는 MP3 사본(`%TEMP%` 의 pf_tts_*.mp3)을 지우지 않아 12만 개 · 13GB 가 쌓였다. 새 임시 파일도 workDir 안에 만들 것.
+async function buildVrew(args) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrew_build_'));
+  try { return await _buildVrew(args, workDir); }
+  finally { await fs.promises.rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {}); }
+}
+
+async function _buildVrew({ sentences, groups, vrewPath, opts = {} }, workDir) {
   const log = typeof opts.logger === 'function' ? opts.logger : () => {};
 
   let T;
@@ -1247,7 +1255,7 @@ async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
     const _b = CE.normVol(s.vol); const _v = Math.max(0, Math.min(2, (_b == null ? 1 : _b) * _narVol.get(s.id)));
     return Object.assign(Object.create(Object.getPrototypeOf(s)), s, { vol: _v });
   }) : sentences;
-  const _mp3Cache = await preConvertWavsToMp3(_sentsA, log, 8);
+  const _mp3Cache = await preConvertWavsToMp3(_sentsA, log, workDir, 8);
 
   for (const s of _sentsA) {
     if (!s.ttsAudioPath || !fs.existsSync(s.ttsAudioPath)) {
@@ -1276,7 +1284,7 @@ async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
         outExt = 'mp3';
         codec  = 'mp3';
       } else {
-        const mp3Path = path.join(os.tmpdir(), `pf_tts_${ttsMid}.mp3`);
+        const mp3Path = path.join(workDir, `pf_tts_${ttsMid}.mp3`);
         if (wavToMp3(s.ttsAudioPath, mp3Path, Math.min(1, CE.normVol(s.vol) == null ? 1 : CE.normVol(s.vol)))) {
           ttsSrc = mp3Path;
           outExt = 'mp3';
@@ -1551,10 +1559,9 @@ async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
   }
 
   // ---------- 4. ZIP ----------
-  const tmpDir = path.join(os.tmpdir(), `vrew_build_${Date.now()}`);
-  const tmpMedia = path.join(tmpDir, 'media');
+  const tmpMedia = path.join(workDir, 'media');
   fs.mkdirSync(tmpMedia, { recursive: true });
-  fs.writeFileSync(path.join(tmpDir, 'project.json'), JSON.stringify(pj), 'utf-8');
+  fs.writeFileSync(path.join(workDir, 'project.json'), JSON.stringify(pj), 'utf-8');
   for (const m of mediaZip) {
     fs.copyFileSync(m.src, path.join(tmpMedia, m.name));
   }
@@ -1570,7 +1577,7 @@ async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
 
   const AdmZip = require('adm-zip');
   const zip = new AdmZip();
-  zip.addLocalFile(path.join(tmpDir, 'project.json'));
+  zip.addLocalFile(path.join(workDir, 'project.json'));
   if (fs.existsSync(tmpMedia)) {
     for (const fn of fs.readdirSync(tmpMedia).sort()) {
       zip.addLocalFile(path.join(tmpMedia, fn), 'media');
@@ -1601,8 +1608,6 @@ async function buildVrew({ sentences, groups, vrewPath, opts = {} }) {
       log(`[Vrew] 진단 dump: ${path.basename(dumpPath)}`);
     } catch {}
   }
-
-  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
 
   return {
     vrewPath,

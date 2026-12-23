@@ -8,8 +8,9 @@ const os = require('os');
 const path = require('path');
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cacheprune-'));
-process.env.USERPROFILE = home; process.env.HOME = home;
-if (path.resolve(os.homedir()) !== path.resolve(home)) { console.error('홈을 임시로 돌리지 못했습니다 — 중단'); process.exit(1); }
+const tmp = path.join(home, 'tmp'); fs.mkdirSync(tmp);
+process.env.USERPROFILE = home; process.env.HOME = home; process.env.TEMP = tmp; process.env.TMP = tmp; process.env.TMPDIR = tmp;   // 임시 폴더도 — 진짜 %TEMP% 를 치우지 않게
+if (path.resolve(os.homedir()) !== path.resolve(home) || path.resolve(os.tmpdir()) !== path.resolve(tmp)) { console.error('홈을 임시로 돌리지 못했습니다 — 중단'); process.exit(1); }
 
 const MC = require('../core/media-cache');
 const TC = require('../core/tts-cache');
@@ -84,6 +85,18 @@ const backdateIdx = (M, k, d) => { const i = idxOf(M); i[k].ts = Date.now() - d 
   ok(fs.existsSync(file(midK)) && idxOf(MC)[midK] && idxOf(MC)[midK].ts === mid.ts, '정리 중 새로 넣은 것은 파일·색인 모두 남는다');
   ok(many.slice(0, -2).every((k) => !fs.existsSync(file(k))), '나머지는 모두 지운다');
   ok(gap < 250, `한 번에 멈춘 시간 ${gap}ms < 250ms`);
+
+  // [3b] .vrew 만들기가 남긴 임시 파일 — 우리 이름·7일 넘은 것만
+  {
+    const T2 = (n, d, dir) => { const p = path.join(tmp, n); if (dir) { fs.mkdirSync(path.join(p, 'media'), { recursive: true }); fs.writeFileSync(path.join(p, 'media', 'a.mp3'), 'x'); } else fs.writeFileSync(p, 'abc'); age(p, d); return p; };
+    const del = [T2('pf_tts_00000736a7.mp3', 8), T2('pf_tts_1f2e3d4c-5b6a.mp3', 30), T2('vrew_build_1785565208538', 9, true), T2('vrew_build_aB3xYz', 9, true)];
+    const keep = [T2('pf_tts_00000736a8.mp3', 6), T2('vrew_build_Zz9yXw', 1, true), T2('내노래.mp3', 99), T2('vrew-asset_mp4_x', 99, true), T2('vrew_build_내작업', 99, true), T2('index.json', 99)];
+    const lg = [];
+    const q = await CP.pruneAll({ log: (s) => lg.push(s) });
+    ok(del.every((p) => !fs.existsSync(p)), '남은 음성 사본·작업 폴더는 7일 뒤 지운다');
+    ok(keep.every((p) => fs.existsSync(p)), '최근 것·남의 임시 파일은 그대로');
+    ok(q.left.files === 2 && q.left.dirs === 2 && lg.length === 1 && lg[0].includes('임시 파일 정리'), '지운 수·로그 한 줄');
+  }
 
   // [4] 배선 — 앱이 시작 때 부르고, 시험·무인 실행에서는 부르지 않는다
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
