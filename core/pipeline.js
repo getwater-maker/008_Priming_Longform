@@ -303,9 +303,14 @@ const IMG_EXTS = ['.png', '.jpg', '.jpeg', '.webp'];
 async function retryFs(fn, what, onLine, abortSignal) {
   let last = null;
   for (let i = 0; ; i++) {
-    try { return fn(); } catch (e) { last = e; }
-    if (!isTransientFsError(last) || i >= FS_RETRY_DELAYS.length) break;
+    try { return await fn(); } catch (e) { last = e; }   // await = 비동기로 쓰는 fn 의 실패도 다시 한다(v1.0.99)
+    if (!isTransientFsError(last)) break;
     if (abortSignal && abortSignal()) break;
+    if (i >= FS_RETRY_DELAYS.length) {
+      // 💽 30초 뒤에도 드라이브 자체가 안 보이면 실패로 치지 않고 돌아올 때까지 기다린다 — 멈출 수 있는 작업(abortSignal)만(v1.0.99 · core/drive-watch)
+      if (abortSignal && last.path && await require('./drive-watch').waitForPath(last.path, { log: onLine || undefined, isAborted: abortSignal })) { i = -1; continue; }
+      break;
+    }
     const w = FS_RETRY_DELAYS[i];
     if (onLine) onLine(`💽 ${what} 실패(${last.code}) — 출력 폴더가 잠시 사라진 듯합니다(구글 드라이브 재연결 등). ${w / 1000}초 뒤 다시 시도 ${i + 1}/${FS_RETRY_DELAYS.length}`);
     await new Promise((r) => setTimeout(r, w));
@@ -857,14 +862,14 @@ function userPauseWins(project, preset) {
 // 🌐 이중 자막(Lab · 남은 기능 ⑤) — 대본이 번역 SRT 를 골라 두었고(pr.dualSub = {lang, srt}) 그 파일이 있으면 옆 파일에 실어 MP4 렌더러가 둘째 자막 줄로 굽게 한다(.vrew 는 자막 트랙이 한 벌이라 MP4 만)
 function _dualOf(project) { const d = project && project.dualSub; return (d && d.srt && fs.existsSync(d.srt)) ? { lang: String(d.lang || ''), srt: d.srt } : null; }
 function _syncFxPauseWins(vrewPath, wins, dual = null) {
-  try {
+  {   // 쓰기 실패는 삼키지 않는다 — 쉼 창·이중 자막이 조용히 빠진 MP4 가 나간다(부르는 쪽 retryFs 가 다시 한다)
     const fp = vrewPath + '.fx.json'; let j = null;
     try { j = JSON.parse(fs.readFileSync(fp, 'utf8')); } catch (_) {}
     j = (j && typeof j === 'object') ? j : { v: 1 };
     if (wins && wins.length) j.pauseWins = wins; else delete j.pauseWins;
     if (dual) j.dualSub = dual; else delete j.dualSub;
     if (Object.keys(j).filter((k) => k !== 'v').length) fs.writeFileSync(fp, JSON.stringify(j), 'utf8'); else fs.rmSync(fp, { force: true });
-  } catch (_) {}
+  }
 }
 // 음성 파일 → 끝에 무음을 붙여 정확히 durSec 인 wav(24kHz mono) · 비동기(main 을 멈추지 않는다)
 function padAudioTo(src, out, durSec) {
@@ -905,8 +910,10 @@ function vrewInputsOf(project, preset, captionMaxChars) {
   return inp;
 }
 
-async function buildProjectVrew(project, vrewPath, preset, logger, captionMaxChars, playbackRate) {
+async function buildProjectVrew(project, vrewPath, preset, logger, captionMaxChars, playbackRate, abortSignal = null) {
+  const keep = (fn, what) => retryFs(fn, what, logger, abortSignal);   // 💽 저장 폴더가 끊겼으면 기다렸다 다시 쓴다(v1.0.99)
   const opts = {
+    retryFs: keep,
     aspect: project.aspect || '16:9',
     skipSelfCheck: true,            // 이미지 미연결 단계에서 누락을 에러로 막지 않음
     captionMaxChars: captionMaxChars || 7,
@@ -926,7 +933,7 @@ async function buildProjectVrew(project, vrewPath, preset, logger, captionMaxCha
   if (project.capAll) opts.capAll = project.capAll;   // 🌐 대본 「모든 자막」 서식(문장 덮어쓰기 아래층)
   // ⏸ 막간 쉼(v0.9.25) — 막간 카드 끝 문장의 음성 뒤에 무음을 덧댄 **임시 사본**으로 빌드한다(문장 객체·tts-N 원본은 그대로 · 빌드가 끝나면 임시 파일을 지운다)
   const pz = pausePlanOf(project, preset);
-  if (!pz.list.length) { const r0 = await buildVrew({ sentences: project.sentences, groups: project.groups, vrewPath, opts }); _syncFxPauseWins(vrewPath, [], _dualOf(project)); return r0; }
+  if (!pz.list.length) { const r0 = await buildVrew({ sentences: project.sentences, groups: project.groups, vrewPath, opts }); await keep(() => _syncFxPauseWins(vrewPath, [], _dualOf(project)), '.vrew 옆 파일 쓰기'); return r0; }
   const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pm-pause-'));
   try {
     const padded = new Map();
@@ -940,7 +947,7 @@ async function buildProjectVrew(project, vrewPath, preset, logger, captionMaxCha
     const WAb = require('./word-align');
     const sentences = project.sentences.map((s) => (padded.has(s.id) ? Object.assign(Object.create(Object.getPrototypeOf(s)), s, padded.get(s.id), (() => { const wb = WAb.validBounds(s); return wb ? { _wtB: wb } : {}; })()) : s));   // 🔤 복제본은 경로·길이가 달라 열쇠가 안 맞는다 → 원본에서 미리 뽑은 정렬(_wtB)
     const r1 = await buildVrew({ sentences, groups: project.groups, vrewPath, opts });
-    _syncFxPauseWins(vrewPath, userPauseWins(project, preset), _dualOf(project));
+    await keep(() => _syncFxPauseWins(vrewPath, userPauseWins(project, preset), _dualOf(project)), '.vrew 옆 파일 쓰기');
     return r1;
   } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} }
 }

@@ -12,9 +12,9 @@ const mp4 = path.join(os.tmpdir(), 'mp4exists-test.mp4'); fs.writeFileSync(mp4, 
 function make(dialogImpl) {
   const calls = [];
   const dialog = { showMessageBox: async (w, o) => { calls.push(o); return dialogImpl(o); } };
-  const f = new Function('fs', 'dialog', 'win', 'AbortController', 'setTimeout', 'clearTimeout',
+  const f = new Function('fs', 'dialog', 'win', 'AbortController', 'setTimeout', 'clearTimeout', 'ipcMain',
     code + '; return { ask: askMp4Exists, reset: () => { _mp4DupAll = null; }, getAll: () => _mp4DupAll };');
-  return { ...f(fs, dialog, {}, AbortController, setTimeout, clearTimeout), calls };
+  return { ...f(fs, dialog, {}, AbortController, setTimeout, clearTimeout, { handle() {}, on() {} }), calls };
 }
 (async () => {
   let t = make(() => ({ response: 0, checkboxChecked: false }));
@@ -40,9 +40,9 @@ function make(dialogImpl) {
   ok(await t.ask('A', mp4) === 'skip', '대화상자 실패 = 건너뛰기(fail-safe)');
 
   // 시간 초과: 대기를 50ms 로 줄인 판으로 signal abort → 건너뛰기
-  const f2 = new Function('fs', 'dialog', 'win', 'AbortController', 'setTimeout', 'clearTimeout',
+  const f2 = new Function('fs', 'dialog', 'win', 'AbortController', 'setTimeout', 'clearTimeout', 'ipcMain',
     code.replace('const MP4_DUP_WAIT_MS = 60000;', 'const MP4_DUP_WAIT_MS = 50;') + '; return askMp4Exists;');
-  const ask2 = f2(fs, { showMessageBox: async (w, o) => new Promise((res) => o.signal.addEventListener('abort', () => res({ response: 0, checkboxChecked: false }))) }, {}, AbortController, setTimeout, clearTimeout);
+  const ask2 = f2(fs, { showMessageBox: async (w, o) => new Promise((res) => o.signal.addEventListener('abort', () => res({ response: 0, checkboxChecked: false }))) }, {}, AbortController, setTimeout, clearTimeout, { handle() {}, on() {} });
   ok(await ask2('A', mp4) === 'skip', '시간 초과 = 건너뛰기');
 
   // 소스 배선

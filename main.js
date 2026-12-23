@@ -591,6 +591,7 @@ app.whenReady().then(() => {
   for (const a of (global.__pmSecond || []).splice(0)) global.__pmOnSecond(a);
   // 📥 받은 편지함 = 1.0 자동 넘김(v1.0.57) — 첫 화면이 뜬 뒤 누가 누르지 않아도 쪽지를 큐에 넣고, 큐가 놀면 바로 만든다
   try { _inboxStart(); } catch (e) { log('📥 받은 편지함을 시작하지 못했습니다: ' + e.message); }
+  try { startMp4Sweep(); } catch (e) { log('⚠ 📦 보관해 둔 MP4 살피기를 시작하지 못했습니다: ' + e.message); }
   _mcpStart().catch((e) => logToFile('🤖 [MCP] 통로를 열지 못했습니다: ' + e.message));   // 🤖 Claude 연결(v1.0.77)
   _musicMcpStart().catch((e) => logToFile('🎵 [음악 MCP] 통로를 열지 못했습니다: ' + e.message));   // 🎵 음악 AI 연결(v1.0.84)
   if (_crashInfo.crashed) setTimeout(() => log(`🩹 지난번(${(_crashInfo.prev && _crashInfo.prev.version) ? 'v' + _crashInfo.prev.version : ''} 시작분)에 앱이 정상적으로 닫히지 않았습니다 — 「♻ 지난 큐 다시 열기」나 「🕘 백업」으로 이어갈 수 있습니다`), 1500);
@@ -2151,6 +2152,7 @@ const AUTO = {
   uiBusy: false, uiLoaded: false, idleTicks: 0, resumed: false,
   items: new Map(),   // 대본 경로(소문자) → { note: 진행중 쪽지, key, channel, acceptedAt, made }
   finished: [],       // 끝난 편(최근 50) — progress.json
+  waitUntil: 0,       // 💽 저장 폴더 때문에 물러난 편 — 이 시각까지 다시 시작하지 않는다(보관본을 옮기면 바로 풀린다)
   waiting: 0, failStreak: 0, lastReject: null, cur: null,
   allow: ['01_로이의고전이야기'],   // 🧪 받을 채널(시범 · auto-make.json allowChannels · 틱마다 다시 읽는다)
   batches: 0, extended: 0,   // 이번 실행에서 자동 제작을 시작한 번 · 만드는 중에 받아 이어 붙인 편(진단·시험)
@@ -2237,6 +2239,22 @@ function _inboxCheckDeps(taken = new Set()) {
   };
   const upDeps = { channels: chans, allow: AUTO.allow, busy: (sp) => taken.has(_ibKey(sp)) || _inboxBusy(sp), mp4Of: (sp, p) => _inboxMp4Of(sp, byName.get(p.name) || p) };
   return { chans, byName, st, deps, upDeps };
+}
+// 💽 받은 쪽지의 채널 저장 폴더가 끊겨 있으면 아무것도 판정하지 않고 쪽지를 그대로 둔다(v1.0.99) — 끊긴 동안 보면 「MP4 없음」·「이미 만들었음」 판정이 틀린다
+async function _inboxDriveGone(notes) {
+  const IB = require('./core/inbox');
+  if (!notes.length) return false;
+  const chans = _inboxChannels(); let gone = '';
+  for (const n of notes) {
+    const r = IB.readNote(n.file); if (!r.ok) continue;
+    const ch = IB.pickChannel(r.note.script, chans); if (!ch.ok) continue;
+    for (const d of [ch.preset.outUpload, computeOutRoot(r.note.script, ch.preset, 'longform')]) if (d && await DW.missing(d)) gone = d;
+    if (gone) break;
+  }
+  if (gone && !AUTO.driveGone) log(`📥 저장 드라이브가 안 보여 받은 쪽지 ${notes.length}개를 그대로 두고 기다립니다 (${gone})`);
+  if (!gone && AUTO.driveGone) log('📥 저장 드라이브가 돌아왔습니다 — 받은 쪽지를 이어서 봅니다');
+  AUTO.driveGone = gone;
+  return !!gone;
 }
 async function _inboxTake(notes) {
   const IB = require('./core/inbox');
@@ -2454,12 +2472,12 @@ async function _inboxTick() {
     const IB = require('./core/inbox');
     try { const st = IB.loadState(); if (JSON.stringify(st.allowChannels) !== JSON.stringify(AUTO.allow)) { AUTO.allow = st.allowChannels; log(`📥 받을 채널: ${AUTO.allow.includes('*') ? '전 채널' : AUTO.allow.join(' · ')}`); _inboxEmit('state'); } } catch (_) {}
     await WORLD.run('longform', async () => {
-      if (!AUTO.paused && !AUTO.resumed) { AUTO.resumed = true; await _inboxResumeDoing(); }
+      if (!AUTO.paused && !AUTO.resumed && !(await _inboxDriveGone(IB.listNotes(path.join(IB.inboxDir(), IB.SUB.doing))))) { AUTO.resumed = true; await _inboxResumeDoing(); }
       const notes = IB.listNotes();
       AUTO.waiting = AUTO.paused ? notes.length : 0;
-      if (!AUTO.paused && notes.length) await _inboxTake(notes);
+      if (!AUTO.paused && notes.length && !(await _inboxDriveGone(notes))) await _inboxTake(notes);
     });
-    if (!AUTO.paused && !AUTO.hold && !AUTO.running && _inboxPlan().length && _inboxIdle()) {
+    if (!AUTO.paused && !AUTO.hold && !AUTO.running && Date.now() >= AUTO.waitUntil && _inboxPlan().length && _inboxIdle()) {
       if (++AUTO.idleTicks >= 2) { AUTO.idleTicks = 0; _inboxRunBatch(); }   // 두 번 연속(≈5초) 놀 때 — 화면 단계 버튼 사이 틈에 끼어들지 않게
     } else AUTO.idleTicks = 0;
     _inboxProgress();
@@ -2491,9 +2509,10 @@ function _inboxProgress(force = false) {
       auto: { on: true, paused: AUTO.paused, hold: AUTO.hold, running: AUTO.running, login: licOk(), allowChannels: AUTO.allow.slice() },
       current: AUTO.cur ? { key: AUTO.cur.key, title: AUTO.cur.title, auto: AUTO.cur.auto, stage: AUTO.cur.stage, done: AUTO.cur.done, total: AUTO.cur.total, startedAt: AUTO.cur.startedAt, queuePos: AUTO.cur.queue } : null,
       queued, waiting: AUTO.waiting, finished: AUTO.finished.slice(-50), lastReject: AUTO.lastReject,
+      drive: { ..._driveState(), inboxWait: AUTO.driveGone || '' },   // 💽 저장 드라이브를 기다리는 중 · 📦 이 PC 에 보관 중인 MP4 수
     };
     const s = JSON.stringify(doc), now = Date.now();
-    const sig = JSON.stringify([doc.current && doc.current.key, doc.current && doc.current.stage, doc.auto, queued.length, AUTO.finished.length, AUTO.waiting]);
+    const sig = JSON.stringify([doc.current && doc.current.key, doc.current && doc.current.stage, doc.auto, doc.drive, queued.length, AUTO.finished.length, AUTO.waiting]);
     const due = force || sig !== AUTO.prog.sig || (s !== AUTO.prog.s && now - AUTO.prog.at >= 5000) || now - AUTO.prog.at >= 60000;
     if (!due) return;
     AUTO.prog = { at: now, s, sig };
@@ -3821,7 +3840,9 @@ function uploadMp4Path(baseName, preset) {
 //   🔑 판정 = 파일 **이름**(저장 폴더 + 대본 이름.mp4). 지문이 같아 이미 건너뛴 대본은 여기까지 오지 않는다.
 let _mp4DupAll = null;   // null | 'skip' | 'redo'
 const MP4_DUP_WAIT_MS = 60000;
+const _mp4Ans = new Map();   // 이 편에서 이미 고른 답 — 드라이브가 끊겨 같은 편을 이어 갈 때 다시 묻지 않는다(60초 무응답 = 건너뛰기라 「다시 만들기」가 뒤집힌다)
 async function askMp4Exists(title, mp4Path) {
+  if (_mp4Ans.has(mp4Path)) return _mp4Ans.get(mp4Path);
   if (_mp4DupAll) return _mp4DupAll;
   let mtime = '';
   try { mtime = new Date(fs.statSync(mp4Path).mtimeMs + 9 * 3600e3).toISOString().replace('T', ' ').slice(0, 16) + ' (KST)'; } catch (_) {}
@@ -3839,6 +3860,7 @@ ${mtime ? `만든 시각: ${mtime}
     });
     const ans = c.response === 1 ? 'redo' : 'skip';
     if (c.checkboxChecked) _mp4DupAll = ans;
+    else if (ans === 'redo') _mp4Ans.set(mp4Path, ans);
     return ans;
   } catch (_) { return 'skip'; }   // 열기 실패·시간 초과 = 건너뛰기(fail-safe: 다시 굽지 않는다)
   finally { clearTimeout(timer); }
@@ -3963,12 +3985,19 @@ async function renderUploadMp4(vrewPath, baseName, preset, pr = null, ctx = null
   let cardsO = cardsOptsFor(pr, preset); const infoO = infoOptsFor(pr, preset, ctx && ctx.scriptPath);
   if (OR && OR.quoteCard && Array.isArray(cardsO)) cardsO = cardsO.map((c) => (c.kind === 'quote' ? { ...c, qs: OR.quoteCard } : c));   // 💬 덧붙임5 53 — 2.0 주문의 대사 카드 모양(없으면 지금 고정 값)
   if (OR) OR.cards = { screen: (cardsO || []).length, info: (infoO || []).length, quote: (cardsO || []).filter((c) => c.kind === 'quote').length };   // 📺 ㉔ 카드 수(이번 렌더에 구운 판)
-  const r = await withAwake('유튜브 MP4', () => VR.renderVrewToMp4({ vrewPath, outPath, log, onProgress, isAborted: () => !!S.abort, dissolveSec: 0, ...orderOpts, fx: null /* 🎞 채널 디졸브·오버레이 모션은 v0.9.18 에 뺐다(로이 2026-10-14) — 채널 값을 읽지 않는다 */, cards: cardsO, info: infoO, infoSeed: (ctx && ctx.scriptPath ? path.basename(ctx.scriptPath).replace(/\.[^.]+$/, '') : baseName) }));   // 🌫 채널 디졸브(0 = 컷) · 🌫 오버레이 모션(구간표) · 📜 화면 카드
+  // 📦 저장 폴더가 끊겨도 구운 것을 버리지 않는다(core/mp4-store) — 보관 기록에 업로드 정보까지 실어 두면 앱을 껐다 켜도 옮긴 뒤 이어서 올린다
+  const keepInfo = () => {
+    let upload = null;
+    try { if (pr && preset && preset.ytAuto && preset.ytChannelId && !OR) upload = { channelId: preset.ytChannelId, meta: ytMetaFor(pr, ctx, preset), finish: ytFinishJob(ctx || { scriptPath: S.scriptPath }, preset) }; } catch (e) { log(`⚠ 유튜브 업로드 준비 실패: ${e.message}`); }
+    return { baseName, outRoot: (ctx && ctx.outRoot) || path.dirname(vrewPath), scriptPath: (ctx && ctx.scriptPath) || S.scriptPath || '', fp: (ctx && ctx.mp4Fp) || null, order: !!OR, upload };
+  };
+  const r = await withAwake('유튜브 MP4', () => VR.renderVrewToMp4({ vrewPath, outPath, log, onProgress, isAborted: () => !!S.abort, dissolveSec: 0, ...orderOpts, fx: null /* 🎞 채널 디졸브·오버레이 모션은 v0.9.18 에 뺐다(로이 2026-10-14) — 채널 값을 읽지 않는다 */, cards: cardsO, info: infoO, infoSeed: (ctx && ctx.scriptPath ? path.basename(ctx.scriptPath).replace(/\.[^.]+$/, '') : baseName), keepInfo }));   // 🌫 채널 디졸브(0 = 컷) · 🌫 오버레이 모션(구간표) · 📜 화면 카드
+  _driveEmit();   // 📦 보관 중인 MP4 수가 바뀌었다(저장 끝 · 보관하고 물러남)
   if (_pTimer) { clearTimeout(_pTimer); _pTimer = null; }
   if (OR) OR.result = r;
   if (OR && OR.shots && r.ok && Array.isArray(r.shots)) { try { fs.writeFileSync(outPath + '.shots.json', JSON.stringify({ shots: r.shots, still: r.still || [] })); } catch (_) {} }   // 🎞 52 — 다시 굽지 않는 run(업로드만 등)도 같은 샷 계획을 결과서 · 검수 판에 쓰게
   if (!r.ok) {   // 실패·중단도 패널이 알 수 있게(닫기 버튼으로 바뀐다)
-    _pLast = { ...(_pLast || {}), title: baseName, phase: r.cancelled ? 'aborted' : 'error', error: r.error || '', endedAt: Date.now() };
+    _pLast = { ...(_pLast || {}), title: baseName, parked: !!r.parked, phase: r.cancelled ? 'aborted' : 'error', error: r.error || '', endedAt: Date.now() };
     send();
   }
   if (r.ok) {
@@ -3976,6 +4005,7 @@ async function renderUploadMp4(vrewPath, baseName, preset, pr = null, ctx = null
     log(`🎬 유튜브 MP4 완료 — ${outPath}`);
     log(`   ${(r.durationSec / 60).toFixed(1)}분 영상 · 렌더 ${_dur(r.renderSec)} (${r.speed.toFixed(1)}배속 · ${r.encoder === 'nvenc' ? 'NVENC' : 'CPU'}) · 읽기 ${t.read}s · 화면 ${t.video}s · 음성 ${t.audio}s`);
   } else if (r.cancelled) log('⏹ MP4 렌더 중단됨 — .vrew 는 남아 있습니다');
+  else if (r.parked) log(`⏳ 유튜브 MP4 는 다 구웠습니다 — ${r.error} (다시 굽지 않습니다)`);
   else log(`✗ 유튜브 MP4 실패 — ${r.error} (.vrew 는 남아 있으니 Vrew 에서 내보내기 할 수 있습니다)`);
   // ⬆ 채널에 「자동 업로드」가 켜져 있으면 비공개로 올린다 — **기다리지 않는다**(큐의 다음 대본이 멈추지 않게).
   if (r.ok && pr) { try { maybeAutoUpload(pr, r.output || outPath, preset, ctx, true); } catch (e) { log(`⚠ 유튜브 업로드 준비 실패: ${e.message}`); } }
@@ -4143,6 +4173,96 @@ ipcMain.handle('script-reader-pdf', async (_e, args = {}) => {
 });
 
 const CHAPTER_TOL_SEC = 1.0;   // ⏱ 챕터 합계와 MP4 실제 길이 허용 차이
+
+// ── 💽 저장 드라이브 끊김 · 📦 보관해 둔 MP4 (v1.0.99 · core/drive-watch · core/mp4-store) ──
+//   「기다리는 중」을 화면(머리 아래 띠)과 progress.json 에 알린다 · 보관해 둔 MP4 는 1분마다 훑어 드라이브가 보이면 옮기고 업로드로 잇는다.
+const DW = require('./core/drive-watch');
+if (HEADLESS) DW.setMaxWait(30 * 60 * 1000);   // 🤖 무인 실행은 화면이 없어 멈출 사람이 없다 — 30분 기다리고 결과서에 까닭을 남긴다
+function _driveState() {
+  let kept = 0; try { kept = require('./core/mp4-store').list().filter((j) => !j.delivered && !j.superseded).length; } catch (_) {}
+  return { waits: DW.waiting(), kept };
+}
+function _driveEmit() {
+  if (HEADLESS) return;
+  try { if (win && !win.isDestroyed()) win.webContents.send('drive-wait', _driveState()); } catch (_) {}
+  _inboxProgress(true);
+}
+DW.onChange(_driveEmit);
+ipcMain.handle('drive-state', () => _driveState());
+/** 지금 제작 중인 편의 저장 폴더가 보일 때까지 — 파일이 안 보인다고 다시 만들지(유료 그림 · 음성) 않게 단계마다 부른다 */
+function driveHold() { return DW.hold({ log, isAborted: () => !!S.abort }); }
+
+const MP4Q = { running: false, up: new Set(), told: new Map() };
+async function _mp4Sweep() {
+  if (MP4Q.running || HEADLESS || !licOk()) return;
+  MP4Q.running = true;
+  try {
+    const MS = require('./core/mp4-store');
+    let moved = false;
+    for (const j of MS.list()) {
+      // hold = ■ 중단으로 멈춘 것(⚡ 만들기가 이어 쓴다) · order = 무인 주문 것(그 주문이 이어 쓴다) · superseded = 옛 판(파일만 남긴다)
+      if (j.hold || j.order || j.superseded || MS.isBusy(j.id) || MP4Q.up.has(j.id)) continue;
+      const it = S.modes.longform.items.find((x) => x.scriptPath && j.scriptPath && _ibKey(x.scriptPath) === _ibKey(j.scriptPath)) || null;
+      if (it && it.status === 'running') continue;   // 그 대본을 만드는 중이면 4단계가 이어 쓴다
+      if (!j.delivered) {
+        const r = await MS.deliver(j.id, { keep: !!j.upload, log: () => {}, wait: false });
+        if (!r.ok) {
+          if (!r.gone && MP4Q.told.get(j.id) !== r.error) { MP4Q.told.set(j.id, r.error); log(`📦 보관해 둔 MP4 를 아직 못 옮겼습니다 — ${path.basename(j.dest)}: ${r.error}${r.newer || r.lost ? '' : ' · 1분마다 다시 해 봅니다'}`); }
+          if (r.lost) MS.update(j.id, { superseded: true });
+          continue;
+        }
+        moved = true;
+        log(`📦 보관해 둔 MP4 를 저장 폴더로 옮겼습니다(다시 굽지 않음) — ${j.dest}`);
+        await require('./core/build-fingerprint').recordMp4({ outRoot: j.outRoot, baseName: j.baseName, mp4Path: j.dest });
+      }
+      if (it && it.status !== 'done') { it.status = 'done'; it.run = { ...(it.run || { startedAt: Date.now(), endedAt: Date.now(), elapsedMs: 0 }), completed: true }; writeWorkspace(); pushQueueUpdate(); }
+      if (j.upload) {
+        MP4Q.up.add(j.id);   // 기록은 업로드가 끝날 때까지 둔다 — 도중에 앱이 꺼지면 다음에 켰을 때 다시 줄을 세운다(이미 올라갔으면 중복 관문이 거른다)
+        enqueueYtUpload({ file: j.dest, channelId: j.upload.channelId, meta: j.upload.meta, finish: j.upload.finish, itemId: (it && it.id) || null })
+          .finally(() => { MS.drop(j.id); MP4Q.up.delete(j.id); });
+      }
+      if (it) _inboxItemEnd(it, 'ok');
+    }
+    if (moved) { AUTO.waitUntil = 0; _driveEmit(); }
+  } catch (e) { log('⚠ 📦 보관해 둔 MP4 를 살피다 문제: ' + e.message); }
+  finally { MP4Q.running = false; }
+}
+function startMp4Sweep() {
+  if (HEADLESS || (process.env.PM_UI_SMOKE && !process.env.PM_MP4_PARK)) return;
+  const ms = (process.env.PM_UI_SMOKE && +process.env.PM_MP4_SWEEP_MS) || 60000;
+  setTimeout(() => { _driveEmit(); _mp4Sweep(); }, Math.min(ms, 10000));
+  setInterval(_mp4Sweep, ms);
+}
+/** 4단계 — 이 자리로 갈 MP4 를 지난번에 다 구워 보관해 두었으면 굽지 않고 그것을 옮긴다 → null | { ok } | { ok:false, parked, cancelled, error } */
+async function _mp4UseKept(mp4Path, fp, { outRoot, baseName }) {
+  const MS = require('./core/mp4-store');
+  const j = MS.findFor(mp4Path);
+  if (!j) return null;
+  if (!fp || j.fp !== fp) { MS.update(j.id, { superseded: true }); log(`📦 보관해 둔 MP4 는 옛 내용이라 쓰지 않습니다(대본·그림·음성이 바뀜) — ${MS.mp4Of(j.id)}`); return null; }
+  log(`📦 지난번에 다 구워 둔 MP4 가 있습니다 — 다시 굽지 않고 저장 폴더로 옮깁니다 (${path.basename(mp4Path)})`);
+  if (j.hold) MS.update(j.id, { hold: false });
+  const r = await MS.deliver(j.id, { fresh: true, log, isAborted: () => !!S.abort });
+  _driveEmit();
+  if (r.lost) { MS.update(j.id, { superseded: true }); log(`⚠ ${r.error} — 새로 굽습니다`); return null; }
+  if (r.ok) { await require('./core/build-fingerprint').recordMp4({ outRoot, baseName, mp4Path }); return { ok: true, output: r.output }; }
+  return { ok: false, parked: true, cancelled: !!r.aborted, error: r.aborted ? '중단됨' : `MP4 저장을 기다립니다 — ${r.error}` };
+}
+/** 이미 있는 MP4 가 온전한가 — 우리가 만든 기록이 없으면 끝까지 읽어 본다(길이로는 반쪽을 못 가린다) */
+async function _mp4Whole(file) { return require('./core/mp4-store').checkWhole(file, { log, isAborted: () => !!S.abort }); }
+/** 업로드 직전 — 드라이브가 끊겼으면 기다리고, 온전한 파일만 통과시킨다 */
+async function _uploadReady(file, title) {
+  const isAborted = () => !!S.ytAbort;
+  for (;;) {
+    const w = await DW.wait(path.dirname(file), { log, isAborted, maxMs: DW.maxWait(), what: `「${title}」 업로드` });
+    if (w === 'aborted') return { ok: false, cancelled: true, error: '중단됨' };
+    if (w === 'timeout') return { ok: false, error: '저장 드라이브가 돌아오지 않았습니다' };
+    const c = await require('./core/mp4-store').checkWhole(file, { log, isAborted });
+    if (c.ok) return c;
+    if (isAborted()) return { ok: false, cancelled: true, error: '중단됨' };
+    if (await DW.missing(file)) continue;   // 읽는 도중 끊겼다
+    return { ok: false, error: c.unseen ? `MP4 가 없습니다 (${file})` : `온전하지 않은 MP4 라 올리지 않습니다 — ${c.error}. ⚡ 만들기로 다시 구우세요 (${file})` };
+  }
+}
 async function runYtUpload({ file, channelId, meta, force = false, finish = null, noSchedule = false }) {   // noSchedule = 🤖 2.0 주문(예약·마무리는 2.0 이 API 로 · v1.0.18)
   const YT = require('./core/youtube-upload');
   S.ytAbort = false;
@@ -4154,6 +4274,11 @@ async function runYtUpload({ file, channelId, meta, force = false, finish = null
     const err = '이 채널이 이 PC 에서 연결되지 않았습니다 — ⚙ 설정 → 📺 채널 연결에서 「＋ 새 채널 추가」를 누르세요.';
     log(`✗ 유튜브 업로드 — ${err}`); ytSend({ ...base, phase: 'error', error: err, startedAt: Date.now(), endedAt: Date.now() });
     return { ok: false, error: err };
+  }
+  if (await DW.missing(file)) {   // 💽 드라이브가 끊겼으면 돌아온 뒤에 잰다(챕터·중복 판정이 파일을 읽는다)
+    ytSend({ ...base, phase: 'wait', startedAt: Date.now() });
+    const w = await DW.wait(path.dirname(file), { log, isAborted: () => !!S.ytAbort, maxMs: DW.maxWait(), what: `「${title}」 업로드` });
+    if (w === 'aborted') { ytSend({ ...base, phase: 'aborted', startedAt: Date.now(), endedAt: Date.now() }); return { ok: false, cancelled: true, error: '중단됨' }; }
   }
   // ⏱ 챕터 안전장치 — 챕터는 음성 길이 누적(= 영상 타임라인)으로 계산하지만, 완성 MP4 를 **실제로 재서** 대조한다.
   //   1초 넘게 다르면 챕터가 엉뚱한 곳을 가리키므로 빼고 올린다(로이 2026-09-24).
@@ -4177,6 +4302,15 @@ async function runYtUpload({ file, channelId, meta, force = false, finish = null
       return { ok: true, skipped: true, duplicate: dup, url: dup.url };
     }
   }
+  // 🔎 온전한 MP4 만 올린다(v1.0.99) — 저장 도중 끊긴 반쪽 파일이 채널에 올라가지 않게
+  {
+    const rd = await _uploadReady(file, title);
+    if (!rd.ok) {
+      if (!rd.cancelled) log(`✗ 유튜브 업로드 — ${rd.error}`);
+      ytSend({ ...base, phase: rd.cancelled ? 'aborted' : 'error', error: rd.error, startedAt: Date.now(), endedAt: Date.now() });
+      return rd;
+    }
+  }
   // ⏰ 예약(v0.9.68 · core/yt-schedule) — 채널 설정 ytSchedule 이 켜져 있으면 다음 빈 날(하루 한 편)의 같은 시각(KST)에 공개 예약
   const YS = require('./core/yt-schedule');
   const sched = noSchedule ? null : YS.planFor(channelId, finish && finish.preset && finish.preset.ytSchedule);
@@ -4196,10 +4330,16 @@ async function runYtUpload({ file, channelId, meta, force = false, finish = null
     if (p.phase !== _pPhase) { _pPhase = p.phase; if (_pTimer) clearTimeout(_pTimer); send(); return; }
     if (!_pTimer) _pTimer = setTimeout(send, Math.max(0, 250 - (Date.now() - _pt)));
   };
-  const r = await YT.uploadVideo({
+  const send1 = () => YT.uploadVideo({
     channelId, file, title, description: meta.description, tags: meta.tags, synthetic: true, language: meta.language || 'ko',
     log, onProgress, isAborted: () => !!S.ytAbort, publishAt: sched ? sched.publishAt : undefined, privacy,
   });
+  let r = await send1();
+  for (let k = 0; k < 3 && !r.ok && !r.cancelled && await DW.missing(file); k++) {   // 💽 올리는 도중 드라이브가 끊겼다 — 돌아오면 온전한지 다시 보고 처음부터(끝나지 않은 업로드는 영상이 되지 않는다)
+    const rd = await _uploadReady(file, title);
+    if (!rd.ok) { r = rd; break; }
+    r = await send1();
+  }
   if (_pTimer) { clearTimeout(_pTimer); _pTimer = null; }
   if (r.ok) {
     log(`✅ 유튜브 업로드 완료 — ${sched ? `예약 ${sched.kst} (KST)` : privLabel} · ${r.url} (${_dur(r.sec)})`);
@@ -4447,6 +4587,7 @@ ipcMain.handle('export-vrew', async (_e, args = {}) => {
   // 🎬 mp4:true = .vrew 를 다시 만든 뒤 그걸로 유튜브 MP4 까지 굽는다(음성·이미지는 이미 있는 것을 쓴다).
   const mp4Go = !!args.mp4 && outMode === 'full';
   if (args.mp4 && !mp4Go) log('⚠ 유튜브 MP4 는 출력 방식이 「전체」일 때만 만듭니다 — .vrew 만 만듭니다');
+  if ((await DW.wait(outRoot, { log, isAborted: () => !!S.abort, maxMs: DW.maxWait() })) === 'aborted') return { outRoot, outs: [] };   // 💽
   try { fs.mkdirSync(outRoot, { recursive: true }); } catch {}
   let preset = resolvePreset(presetName);   // 🔑 이름이 이긴다(낡은 전역이 자막·AI고지를 뒤바꾸지 않게)
   if (preset && captionStyle) {
@@ -4494,15 +4635,16 @@ ipcMain.handle('export-vrew', async (_e, args = {}) => {
     const vrewPath = path.join(outRoot, `${baseName}.vrew`);
     try {
       if (gateTts(outMode)) await P.quietPass(pr.sentences, preset, dirs.tts, log, () => S.abort);   // ✂ 쉼 줄이기(4단계와 같은 자리)
-      const build = () => P.buildProjectVrew(pr, vrewPath, preset, log, captionMaxChars); // 배속은 음성에 이미 반영
+      const build = () => P.buildProjectVrew(pr, vrewPath, preset, log, captionMaxChars, null, () => S.abort); // 배속은 음성에 이미 반영
       const res = await buildForMode(outMode, pr, build);
+      assertAllSeen(pr, res, outMode);
       P.writeSrt(pr, path.join(dirs.subtitles, `${baseName}.srt`), captionMaxChars, preset);   // ⏸ .vrew 와 같은 preset — 막간 쉼만큼 뒤 자막이 밀린다
       outs.push({ shortsNum: pr.shortsNum, vrewPath, clipCount: res.clipCount, imageCount: res.imageCount });
       log(`✓ ${baseName}.vrew (clip ${res.clipCount}, image ${res.imageCount})`);
       if (mp4Go) {
         const mr = await renderUploadMp4(vrewPath, baseName, preset, pr, runCtx);
         if (mr.ok) { outs[outs.length - 1].mp4Path = mr.output; try { shell.openPath(mr.output); } catch (_) {} }
-        else if (!mr.cancelled) shell.openPath(vrewPath); // 실패하면 Vrew 로 마무리할 수 있게
+        else if (!mr.cancelled && !mr.parked) shell.openPath(vrewPath); // 실패하면 Vrew 로 마무리할 수 있게
       } else shell.openPath(vrewPath); // 생성 즉시 Vrew로 열어 바로 렌더 가능
     } catch (e) {
       log(`✗ ${prLabel(pr)} 실패: ${e.message}`);
@@ -4526,14 +4668,14 @@ async function runGeminiImages(project, imagesDir, logger, styleId, onlyNums, fo
   logger(`🍌 Nano Banana 2 Lite (Gemini API · ${model}) — ${targets.length}장 즉시 생성`);
   const cr = await _charRefsFor(imagesDir, logger);
   for (const g of targets) {
-    if (S.abort) { logger('⏹ 중단됨'); break; }
+    if (!(await driveHold()) || S.abort) { logger('⏹ 중단됨'); break; }   // 💽 저장할 곳이 안 보이면 유료 생성을 부르지 않고 기다린다
     let refParts = null, extra = '';
     if (cr) ({ refParts, extra } = await cr.forGroup(project, g, stylePrompt));
     const prompt = P.buildImagePrompt(stylePrompt, g.imagePrompt) + extra;
     const base = P.claimPath(path.join(imagesDir, String(g.num).padStart(2, '0') + '.png'), g.imagePath, P.IMG_EXTS).replace(/\.png$/, '');   // 🔒
     let r, tries = 0;
     for (;;) {   // 429: 분당 한도는 기다렸다가 같은 그룹을 다시(최대 3번) · 그 밖(하루·무료·충전)은 재시도하지 않는다
-      r = await GI.generateImageToFile({ prompt, aspect: project.aspect || '16:9', outPathNoExt: base, refParts });
+      r = await GI.generateImageToFile({ prompt, aspect: project.aspect || '16:9', outPathNoExt: base, refParts, abortSignal: () => S.abort });
       const q = r && r.quota;
       if (r.ok || !q || S.abort) break;
       if ((q.kind === 'minute' || q.kind === 'unknown') && ++tries <= (q.kind === 'minute' ? 3 : 2)) {
@@ -5148,7 +5290,7 @@ function _dur(sec) {
 function _kieNoKeyMsg() { return '⚠ AI 생성 서비스 키가 없습니다 — ⚙ 설정 → 🔑 API 키 → 🧩 kie.ai 에 본인 키를 붙여넣거나, 로컬(🖥) 도구로 바꿔 쓰세요'; }   // v0.9.76 — 회원도 본인 키(kie 지원팀 허용 2026-10-18)
 async function _kiePool(items, conc, fn) {
   let i = 0;
-  const run = async () => { while (i < items.length && !S.abort) { const it = items[i++]; await fn(it); } };
+  const run = async () => { while (i < items.length && !S.abort) { const it = items[i++]; if (!(await driveHold())) return; await fn(it); } };   // 💽 저장할 곳이 안 보이면 유료 생성을 부르지 않고 기다린다
   await Promise.all(Array.from({ length: Math.max(1, Math.min(conc, items.length)) }, run));
 }
 async function runKieImages(project, imagesDir, logger, styleId, onlyNums, engine, force = false) {
@@ -8501,6 +8643,7 @@ async function runTrackedAction(channel, args, fn) {
 }
 let _mkSerial = 0;
 const _mkReports = new Map();
+const DRIVE_CODES = new Set(['MP4_PARKED', 'DRIVE_GONE']);   // 💽 저장 폴더 때문에 물러난 것 — 대본 실패로 세지 않는다
 function _mkStart(projects, range, title, skip) {
   const MP = require('./core/make-progress');
   const _wst = WORLD.store && WORLD.store();
@@ -8525,6 +8668,7 @@ function _mkStart(projects, range, title, skip) {
     end(k) { MP.end(st, k); send(); },
     skip(k, note) { MP.skipStage(st, k, note); send(); },
     note(t) { st.outNote = t || ''; },
+    drop() { clearInterval(timer); _mkReports.delete(st.operationId); },   // 💽 같은 편을 이어서 다시 시작 — 끝난 것으로 보이지 않게 조용히 접는다
     stop(phase, err) { clearInterval(timer); st.phase = phase; st.error = err || ''; st.endedAt = Date.now(); for (const k of MP.STAGES) if (st.stages[k].state === 'run' && phase === 'done') MP.end(st, k); send(); },
   };
 }
@@ -8535,7 +8679,7 @@ async function runMakeAllCore(opts = {}) {
   startWorkClock(it);
   let phase = 'error', error = '';
   try {
-    const result = await runMakeAllBody(opts);
+    const result = await _makeWithDrive(opts);
     if (S.abort) throw Object.assign(new Error('제작 중단됨 — 완료된 자산을 보존했습니다'), { code: 'MAKE_ABORTED' });
     if (!result || !result.completed) throw new Error('제작이 마무리되지 않았습니다');
     phase = 'done';
@@ -8545,7 +8689,7 @@ async function runMakeAllCore(opts = {}) {
   } catch (e) {
     const aborted = S.abort || e.code === 'MAKE_ABORTED';
     phase = aborted ? 'aborted' : 'error'; error = e.message;
-    if (it) it.status = aborted ? 'interrupted' : 'failed';
+    if (it) it.status = (aborted || DRIVE_CODES.has(e.code)) ? 'interrupted' : 'failed';   // 💽 저장 폴더 끊김은 대본 실패가 아니다
     if (aborted) e.code = 'MAKE_ABORTED';
     throw e;
   } finally {
@@ -8553,8 +8697,35 @@ async function runMakeAllCore(opts = {}) {
     endWorkClock(it, phase);
   }
 }
+// 💽 저장 드라이브가 끊겨 넘어진 편은 실패로 세지 않고, 돌아오면 **같은 편을 이어서** 만든다(v1.0.99 · 이미 만든 것은 건너뛴다).
+//   MP4_PARKED = 다 구워 이 PC 에 보관했고 저장만 남음 · DRIVE_GONE = 되풀이해도 끊겨서 물러남(받은 편 쪽지는 거절하지 않는다)
+async function _makeWithDrive(opts) {
+  let preset = null; try { preset = P.getPreset(opts.presetName || null); } catch (_) {}
+  const guard = DW.guard([S.outRoot, preset && preset.outUpload]);
+  _mp4Ans.clear();
+  try {
+    for (let n = 1; ; n++) {
+      if (!(await guard.ready({ log, isAborted: () => !!S.abort, maxMs: DW.maxWait() }))) throw S.abort ? Object.assign(new Error('중단됨'), { code: 'MAKE_ABORTED' }) : Object.assign(new Error('저장 드라이브가 돌아오지 않았습니다'), { code: 'DRIVE_GONE' });
+      guard.reset();
+      try { return await runMakeAllBody({ ...opts, _again: n > 1 }); }
+      catch (e) {
+        if (S.abort || e.code === 'MP4_PARKED' || !(guard.gone || await guard.look())) throw e;
+        if (n >= 5) throw Object.assign(new Error(`저장 드라이브가 계속 끊깁니다 — ${e.message}`), { code: 'DRIVE_GONE' });
+        log(`💽 저장 드라이브가 끊겼던 동안 멈춘 자리부터 이어서 만듭니다(${n}번째 · 이미 만든 것은 건너뜁니다) — ${e.message}`);
+        if (_mk) { _mk.drop(); _mk = null; }
+      }
+    }
+  } finally { guard.stop(); }
+}
+/** .vrew 를 만드는 동안 그림·음성 파일이 안 보여 빠졌으면 던진다 — 빌더는 없는 파일을 빼고 만들기 때문에 그대로 두면 빠진 영상이 나간다 */
+function assertAllSeen(pr, res, outMode) {
+  const g0 = new Map((pr.groups || []).map((g) => [g.num, g]));
+  const img = gateVisual(outMode) ? (res.missingImages || []).filter((n) => { const g = g0.get(n); return g && (g.imagePath || g.videoPath); }) : [];
+  const tts = gateTts(outMode) ? (res.missing || []) : [];
+  if (img.length || tts.length) throw new Error(`.vrew 를 만드는 동안 파일이 사라졌습니다 — ${[img.length ? `그림 ${img.length}개(G${img.slice(0, 5).join(', G')})` : '', tts.length ? `음성 ${tts.length}개` : ''].filter(Boolean).join(' · ')}`);
+}
 async function runMakeAllBody(opts = {}) {
-  let outputIncomplete = '';
+  let outputIncomplete = '', outputCode = '';
   { const _b = gpuBusyReason(); if (_b) { log(`⚠ ${_b} 중에는 제작을 할 수 없습니다. 끝난 뒤 다시 시도하세요.`); return; } }
   if (!S.parsed) throw new Error('대본을 먼저 여세요.');
   const outRoot = S.outRoot; const parsed = S.parsed; // 실행 시작 시점 고정 — 진행 중 다른 큐를 선택해 S.outRoot/S.parsed 가 바뀌어도 이 작업은 제 대본·폴더로 저장(오염 방지)
@@ -8562,7 +8733,7 @@ async function runMakeAllBody(opts = {}) {
   //   1009 를 만드는 도중 1007 을 클릭하자 1009 내용이 「[역사_1007] ….vrew/.mp4」 로 구워지고 1007 제목으로 업로드됐다(2026-10-05 실사고).
   //   이 함수 안에서 이름·제목·대본 경로가 필요한 곳은 전부 runCtx 를 넘긴다(test:runctx 가 센다).
   const scriptPath = S.scriptPath; const runCtx = { parsed, scriptPath, outRoot };
-  if (!opts.dry && !(await royGate(parsed, { queue: !!opts._fromQueue, what: '만들기' }))) return;   // 🟥 미확인 경험(큐 = 던져서 그 편 실패·다음 편 계속)
+  if (!opts.dry && !(await royGate(parsed, { queue: !!opts._fromQueue, what: '만들기', again: !!opts._again }))) return;   // 🟥 미확인 경험(큐 = 던져서 그 편 실패·다음 편 계속)
   const { shortsNum = null, engine: _engineArg = '', presetName = null, speed = null, captionStyle = null, captionMaxChars = 7, styleId: _styleArg = null, fromNum = null, toNum = null, vidSel: _vidSelArg = null, dry = false, videoEngine: _videoArg = 'none', aiNotice = false, openVrew = true, uploadAfter = null } = opts;
   const styleId = effStyleId(_styleArg);   // 🎨 대본 화풍 우선(큐에서 헤더 화풍이 와도 이 대본의 🎨 줄이 이긴다)
   // 🔁 옛 도구 값 → AI 이미지·AI 영상·「없음」(v0.9.92 · core/engine-migrate) — 아래 레인·파이프라인 판정이 바뀐 값을 보게 맨 앞에서
@@ -8643,6 +8814,7 @@ async function runMakeAllBody(opts = {}) {
     } else {
       log('🎙 1단계 — 음성(TTS) 일괄 변환… (⚠ 채널을 찾지 못했습니다)');
     }
+    await driveHold();   // 💽 안 보이는 파일을 「없다」고 보고 다시 만들지 않게
     _mk && _mk.begin('tts');
     for (const pr of projects) {
       if (S.abort) { log('⏹ 중단됨'); break; }
@@ -8672,6 +8844,7 @@ async function runMakeAllBody(opts = {}) {
       } catch { _styleLbl = `스타일 ${styleId}`; }
     }
     log(`🖼 2단계 — 이미지 일괄 생성… (${_styleLbl})`);
+    await driveHold();
     _mk && _mk.begin('image');
     for (const pr of projects) {
       if (S.abort) { log('⏹ 중단됨'); break; }
@@ -8694,6 +8867,7 @@ async function runMakeAllBody(opts = {}) {
   // 그룹별 비디오 파이프라인 — 이미지(+필요 시 그 그룹 TTS)가 준비된 그룹부터 즉시 영상 생성.
   //   준비된 그룹을 편(pr)별로 모아 한 번에 넘긴다.
   const videoStage = async () => {
+    await driveHold();
     _mk && _mk.begin('video');
     try { await _videoPipeLoop(); } finally { _mk && _mk.end('video'); }
   };
@@ -8718,6 +8892,7 @@ async function runMakeAllBody(opts = {}) {
       return ss.length > 0 && ss.every((s) => s.ttsDurationSec != null);
     };
     while (!S.abort) {
+      if (!(await driveHold())) break;   // 💽
       // 지금 준비된 그룹 전부 수집 (편 순서 유지)
       const ready = [];
       for (const pr of projects) {
@@ -8790,6 +8965,7 @@ async function runMakeAllBody(opts = {}) {
     log('🎬 3단계 — 파이프라인에서 그룹별로 이미 생성 완료');
   } else if (!dry && !S.abort) {
     log(`🎬 3단계 — 비디오 일괄 생성… (영상 범위 ${vidSel ? VSel.labelOf(vidSel) : fromNum != null ? `G${fromNum}~G${toNum}` : '⚠ 미지정 = 전 그룹'})`);
+    await driveHold();
     _mk && _mk.begin('video');
     for (const pr of projects) {
       if (S.abort) { log('⏹ 중단됨'); break; }
@@ -8810,6 +8986,7 @@ async function runMakeAllBody(opts = {}) {
     _mk && _mk.end('video');
   }
 
+  await driveHold();   // 💽 4단계 — 끊긴 채로 검사하면 있는 그림·음성을 「빠짐」으로 본다
   // ── 🔊 효과음 자동 배치(6단계) — 대본 `> 🔊 효과음:` 줄이 있을 때만 만들고 넣는다(없으면 아무것도 안 바꾼다 · 음성·그림 단계가 끝나 그래픽카드가 빈 뒤) ──
   if (!S.abort) { try { await _sfxAutoPlace(projects, runCtx); } catch (e) { log('⚠ 🔊 효과음 자동 배치 실패: ' + e.message); } }
 
@@ -8839,6 +9016,7 @@ async function runMakeAllBody(opts = {}) {
     // 🎤 빠진 음성 한 번 보충(v0.9.58 · 로이 2026-10-17 「1~2개 누락으로 편 전체가 멈춘다」) — 제작 중에 고친 문장·한 번 실패한 문장은
     //   1단계가 끝난 뒤라 아무도 다시 만들지 않았다. 게이트 직전에 그 문장만 한 번 더 만들고, 그래도 빠졌을 때만 아래 게이트가 막는다(fail-closed 유지).
     if (gateTts(outMode)) {
+      await driveHold();
       for (const pr of projects) {
         if (S.abort) break;
         const lack = (pr.sentences || []).filter((s) => !ttsFileOk(s.ttsAudioPath));
@@ -8893,19 +9071,38 @@ async function runMakeAllBody(opts = {}) {
         const BF = require('./core/build-fingerprint');
         const fp = await BF.fingerprint({ v: appDiskVersion(), outMode, inputs: P.vrewInputsOf(pr, ep, captionMaxChars), ...(_orderRender ? { orderRender: _orderRenderKey(_orderRender) } : {}) });   // 📺 2.0 주문 규격이 바뀌면 다시 굽는다(회원 지문은 그대로)
         const mp4Path = mp4Go ? uploadMp4Path(baseName, preset, vrewPath) : null;
-        // 🔖 기록이 없는 기존 완성물(이 기능이 생기기 전에 만든 것)은 .vrew 가 모든 입력 파일보다 새로우면 한 번 채택한다.
-        //   📺 2.0 주문은 채택하지 않는다 — 기록 없는 MP4 가 어느 규격(크기·비트레이트·확대)으로 구워졌는지 알 수 없다(실물: 1440 주문이 옛 MP4 를 받아들였다)
-        if (!_orderRender && await BF.adoptIfFresh({ outRoot, baseName, fp, vrewPath, mp4Path, inputs: P.vrewInputsOf(pr, ep, captionMaxChars), extraPaths: [scriptPath] })) log(`🔖 ${pr.title} — 기록 없는 기존 완성물을 지금 파일 그대로 최신으로 채택합니다`);
-        const utd = await BF.checkUpToDate({ outRoot, baseName, fp, vrewPath, mp4Path });
-        let vrewReady = false;
         // ⬆ 다시 굽지 않고 넘어가도, 채널에 아직 없으면 올린다(v0.6.97 · 로이 「만들기만 누르면 MP4 확인 → 안 올라갔으면 업로드」).
         //   멈췄다 다시 만들기 · 업로드만 중단했던 대본이 빠지던 빈틈. 중복은 runYtUpload 관문(같은 파일 · 이 PC 같은 제목 · 채널의 같은 제목)이 거른다.
         const uploadExisting = () => { if (mp4Go && preset && preset.ytAuto && fs.existsSync(mp4Path)) { try { maybeAutoUpload(pr, mp4Path, preset, runCtx, true); } catch (e) { log(`⚠ 유튜브 업로드 준비 실패: ${e.message}`); } } };
+        // 📦 지난번에 다 구웠는데 저장 폴더가 끊겨 이 PC 에 보관해 둔 MP4 — 내용이 그대로면 굽지 않고 옮긴다(v1.0.99 · 지문에서 앱 버전은 뺀다)
+        if (mp4Go) {
+          runCtx.mp4Fp = await BF.fingerprint({ outMode, inputs: P.vrewInputsOf(pr, ep, captionMaxChars), ...(_orderRender ? { orderRender: _orderRenderKey(_orderRender) } : {}) });
+          const kept = await _mp4UseKept(mp4Path, runCtx.mp4Fp, { outRoot, baseName });
+          if (kept && kept.ok) {
+            if (openVrew) { try { shell.openPath(kept.output); } catch (_) {} }
+            uploadExisting();
+            continue;
+          }
+          if (kept) { outputIncomplete = kept.error; if (kept.cancelled) S.abort = true; else outputCode = 'MP4_PARKED'; continue; }
+        }
+        // 🔖 기록이 없는 기존 완성물(이 기능이 생기기 전에 만든 것)은 .vrew 가 모든 입력 파일보다 새로우면 한 번 채택한다.
+        //   📺 2.0 주문은 채택하지 않는다 — 기록 없는 MP4 가 어느 규격(크기·비트레이트·확대)으로 구워졌는지 알 수 없다(실물: 1440 주문이 옛 MP4 를 받아들였다)
+        if (!_orderRender && await BF.adoptIfFresh({ outRoot, baseName, fp, vrewPath, mp4Path, inputs: P.vrewInputsOf(pr, ep, captionMaxChars), extraPaths: [scriptPath], mp4Whole: async (f) => (await _mp4Whole(f)).ok })) log(`🔖 ${pr.title} — 기록 없는 기존 완성물을 지금 파일 그대로 최신으로 채택합니다`);
+        const utd = await BF.checkUpToDate({ outRoot, baseName, fp, vrewPath, mp4Path });
+        let vrewReady = false;
         if (utd.vrewOk && (!mp4Go || utd.mp4Ok)) {
           log(`⏭ ${pr.title} — 입력이 그대로이고 ${mp4Go ? '.vrew·MP4 가' : '.vrew 가'} 이미 있어 다시 만들지 않습니다 (강제로 다시 만들려면 .priming-build 폴더의 기록을 지우세요)`);
+          if (mp4Go) await require('./core/mp4-store').note(mp4Path);   // 만든 기록(크기·시각)과 같다 = 온전하다 — 올리기 전에 다시 읽지 않는다
           uploadExisting();
           continue;
         }
+        // 🔎 만든 기록이 없는 옛 MP4 는 끝까지 읽어 본다 — 저장하다 끊긴 반쪽이면 묻지 않고 다시 굽는다(v1.0.99 · 묻는 창의 기본값은 「건너뛰기」라 반쪽이 올라간다)
+        if (mp4Go && !_orderRender && fs.existsSync(mp4Path)) {
+          const w = await _mp4Whole(mp4Path);
+          if (!w.ok && await DW.missing(mp4Path)) throw new Error('저장 드라이브가 끊겨 있는 MP4 를 확인하지 못했습니다');   // 읽는 도중 끊긴 것을 반쪽으로 보지 않는다(이어서 다시)
+          if (!w.ok && !w.unseen && !S.abort) { _mp4Ans.set(mp4Path, 'redo'); log(`⚠ ${pr.title} — 있는 MP4 가 온전하지 않습니다(${w.error})`); }
+        }
+        if (S.abort) break;
         if (mp4Go && fs.existsSync(mp4Path)) {   // 📂 같은 이름의 MP4 가 저장 폴더에 있으면 묻는다 — 기본 건너뛰기
           // 📺 2.0 주문은 묻지 않고 다시 굽는다(지문이 다르면 = 규격·입력이 바뀌었다 · 무인 실행의 창 기본값은 「건너뛰기」라 옛 규격이 남는다)
           if (!_orderRender && await askMp4Exists(pr.title, mp4Path) === 'skip') { log(`⏭ ${pr.title} — 같은 이름의 MP4 가 이미 있어 건너뜁니다 (${mp4Path})`); uploadExisting(); continue; }
@@ -8914,8 +9111,11 @@ async function runMakeAllBody(opts = {}) {
         if (utd.vrewOk && mp4Go) { vrewReady = true; log(`⏭ ${pr.title} — .vrew 는 최신이라 MP4 만 굽습니다`); }
         else if (utd.why && utd.why !== '이전 기록 없음') log(`🔁 ${pr.title} — .vrew 를 새로 만듭니다 (${utd.why})`);
         if (!vrewReady) {
-          const build = () => P.buildProjectVrew(pr, vrewPath, ep, log, captionMaxChars); // 배속은 음성에 이미 반영
+          BF.markBuilding({ outRoot, baseName });   // 도중에 끊겨 빠진 .vrew 가 남아도 다음에 완성물로 치지 않게
+          const build = () => P.buildProjectVrew(pr, vrewPath, ep, log, captionMaxChars, null, () => S.abort); // 배속은 음성에 이미 반영
           const res = await buildForMode(outMode, pr, build);
+          assertAllSeen(pr, res, outMode);
+          if (await DW.missing(vrewPath)) throw new Error('.vrew 를 만드는 동안 저장 드라이브가 끊겼습니다');
           P.writeSrt(pr, path.join(dirs.subtitles, `${baseName}.srt`), captionMaxChars, ep);   // ⏸ .vrew 와 같은 preset(막간 쉼)
           log(`✓ ${pr.title}.vrew (clip ${res.clipCount})`);
           await BF.recordBuilt({ outRoot, baseName, fp, vrewPath });   // MP4 는 아래에서 구운 뒤 덧붙인다
@@ -8924,7 +9124,7 @@ async function runMakeAllBody(opts = {}) {
           // .vrew 를 입력으로 굽는다 — Vrew 가 받는 것과 같은 입력이라 렌더 규칙이 두 벌이 되지 않는다.
           const mr = await renderUploadMp4(vrewPath, baseName, preset, pr, runCtx);
           if (mr.ok) { await BF.recordMp4({ outRoot, baseName, mp4Path }); if (openVrew) { try { shell.openPath(mr.output); } catch (_) {} } }
-          else { outputIncomplete = mr.error || 'MP4 제작 미완료'; if (mr.cancelled) S.abort = true; else if (openVrew) shell.openPath(vrewPath); }
+          else { outputIncomplete = mr.error || 'MP4 제작 미완료'; if (mr.cancelled) S.abort = true; else if (mr.parked) outputCode = 'MP4_PARKED'; else if (openVrew) shell.openPath(vrewPath); }
         } else if (openVrew) shell.openPath(vrewPath);
       } catch (e) { outputIncomplete = e.message || '최종 파일 생성 실패'; log(`${prLabel(pr)} vrew 실패: ${e.message}`); }
     }
@@ -8941,7 +9141,7 @@ async function runMakeAllBody(opts = {}) {
   try { fs.mkdirSync(outRoot, { recursive: true }); } catch {}
   // ⚠ 작업 완료 시 탐색기 자동 열기는 폐지(로이 2026-08-12) — .vrew 만 열리면 충분하다.
   //   큐로 여러 대본을 돌리면 폴더 창이 그 수만큼 쌓여 방해가 됐다. 폴더가 필요하면 헤더 '출력폴더' 버튼.
-  if (outputIncomplete && !S.abort) throw new Error(outputIncomplete);
+  if (outputIncomplete && !S.abort) throw Object.assign(new Error(outputIncomplete), outputCode ? { code: outputCode } : {});
   log(S.abort
     ? `⏹ 중단됨 — 완료된 자산만 보존 (TTS ${S.timings.tts.toFixed(1)}s · 이미지 ${S.timings.image.toFixed(1)}s · 비디오 ${S.timings.video.toFixed(1)}s)`
     : `⚡ 전체 제작 완료 (TTS ${S.timings.tts.toFixed(1)}s · 이미지 ${S.timings.image.toFixed(1)}s · 비디오 ${S.timings.video.toFixed(1)}s · 전체 ${S.timings.make.toFixed(1)}s)`);
@@ -9109,11 +9309,13 @@ function _runBatch(args = {}) { return _withMakePending(Array.isArray(args.plan)
       okN++;
     } catch (e) {
       const aborted = S.abort || e.code === 'MAKE_ABORTED';
-      it.status = aborted ? 'interrupted' : 'failed';
-      if (!aborted) failN++;
-      if (common.auto) _inboxItemEnd(it, aborted ? 'aborted' : 'failed', e.message);   // 📥 받은 편의 실패 → 쪽지를 거절로(사유와 함께)
+      const byDrive = !aborted && DRIVE_CODES.has(e.code);   // 💽 저장 폴더 끊김 — 실패로 세지 않고 받은 편 쪽지도 거절하지 않는다(v1.0.99)
+      it.status = aborted || byDrive ? 'interrupted' : 'failed';
+      if (!aborted && !byDrive) failN++;
+      if (byDrive && common.auto) AUTO.waitUntil = Date.now() + 5 * 60 * 1000;
+      if (common.auto) _inboxItemEnd(it, aborted || byDrive ? 'aborted' : 'failed', e.message);   // 📥 받은 편의 실패 → 쪽지를 거절로(사유와 함께)
       markItemRun(it, 'end'); pushDtoUpdate();
-      log(`${aborted ? '⏹ 중단' : '✗ 실패'}: ${label} — ${e.message} (미완료 작업 우선 — 다음 대본은 시작하지 않음)`);
+      log(`${aborted ? '⏹ 중단' : byDrive ? '💽 저장 대기' : '✗ 실패'}: ${label} — ${e.message} (미완료 작업 우선 — 다음 대본은 시작하지 않음)`);
       break;
     }
     pushDtoUpdate();
@@ -11412,7 +11614,8 @@ ipcMain.handle('roy-confirm', async (_e, args = {}) => {
   return { ok: true, dto: P.toDTO(S.parsed), bank };
 });
 // 🟥 미확인이 남은 편 — 단건은 묻고(멈춤 기본), 큐는 그 편을 건너뛴다(밤새 창이 떠서 큐가 서지 않게)
-async function royGate(parsed, { queue = false, what = '만들기' } = {}) {
+async function royGate(parsed, { queue = false, what = '만들기', again = false } = {}) {
+  if (again) return true;   // 💽 같은 편을 이어 가는 중 — 시작할 때 이미 통과했다
   const { open: n, lostOpen } = royOpenInfo(parsed);
   if (!n) return true;
   const title = (parsed && parsed.fileTitle) || '';

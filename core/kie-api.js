@@ -114,13 +114,13 @@ async function waitTask(taskId, { key, abortSignal, timeoutMs = 15 * 60 * 1000, 
   return { ok: false, error: `시간 초과(${Math.round(timeoutMs / 60000)}분)` };
 }
 
-async function download(url, outPath) {
+async function download(url, outPath, abortSignal = () => false) {
   const res = await _fetch()(url, { signal: AbortSignal.timeout(300000) });
   if (!res.ok) throw new Error(`결과 받기 실패(${res.status})`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length < 1000) throw new Error(`받은 파일이 너무 작습니다(${buf.length}바이트)`);
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, buf);
+  // 💽 돈을 내고 받은 결과다 — 저장 폴더가 끊겼으면 기다렸다 쓴다(v1.0.99 · 버리면 다시 만들 때 또 과금)
+  await require('./pipeline').retryFs(() => { fs.mkdirSync(path.dirname(outPath), { recursive: true }); fs.writeFileSync(outPath, buf); }, '받은 파일 저장', null, abortSignal);
   return outPath;
 }
 
@@ -138,7 +138,7 @@ async function generateImageToFile({ model, prompt, aspect, outPathNoExt, abortS
     const w = await waitTask(c.taskId, { key, abortSignal, timeoutMs: 6 * 60 * 1000, everyMs: 3000 });
     if (!w.ok) return w;
     const out = outPathNoExt + _imgExt(w.urls[0]);
-    await download(w.urls[0], out);
+    await download(w.urls[0], out, abortSignal);
     return { ok: true, path: out, taskId: c.taskId };
   } catch (e) { return { ok: false, error: scrub(e && e.message, key) }; }
 }
@@ -155,7 +155,7 @@ async function generateVideoToFile({ model, imagePath, prompt, aspect, durationS
     if (!c.ok) return c;
     const w = await waitTask(c.taskId, { key, abortSignal, timeoutMs: 20 * 60 * 1000, everyMs: 6000 });
     if (!w.ok) return w;
-    await download(w.urls[0], outputPath);
+    await download(w.urls[0], outputPath, abortSignal);
     return { ok: true, path: outputPath, taskId: c.taskId };
   } catch (e) { return { ok: false, error: scrub(e && e.message, key) }; }
 }

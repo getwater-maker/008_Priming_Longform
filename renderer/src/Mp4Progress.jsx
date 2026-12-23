@@ -9,9 +9,10 @@ const STEPS = [
   { key: 'video', label: '화면 굽기' },
   { key: 'audio', label: '음성 인코딩' },
   { key: 'concat', label: '이어붙이기' },
-  { key: 'mux', label: '음성 합치기 · 저장' },
+  { key: 'mux', label: '음성 합치기' },
+  { key: 'save', label: '저장 폴더로 옮기기' },
 ];
-const ORDER = { read: 0, video: 1, audio: 2, concat: 3, mux: 4, done: 5 };
+const ORDER = { read: 0, video: 1, audio: 2, concat: 3, mux: 4, save: 5, done: 6 };
 
 function fmtDur(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -39,7 +40,7 @@ export default function Mp4Progress({ prog, onAbort, onClose }) {
   const allPct = prog.phase === 'done' ? 100
     : prog.phase === 'read' ? 2
     : prog.phase === 'video' ? 3 + vPct * 0.87
-    : prog.phase === 'audio' ? 91 : prog.phase === 'concat' ? 93 : prog.phase === 'mux' ? 97 : vPct * 0.9;
+    : prog.phase === 'audio' ? 91 : prog.phase === 'concat' ? 93 : prog.phase === 'mux' ? 96 : prog.phase === 'save' ? 98 : vPct * 0.9;
   const cur = ORDER[prog.phase] != null ? ORDER[prog.phase] : -1;
 
   const stepState = (k) => {
@@ -57,6 +58,7 @@ export default function Mp4Progress({ prog, onAbort, onClose }) {
   const icon = { done: '✅', run: '⏳', wait: '·', skip: '—' };
 
   const head = prog.phase === 'done' ? '✅ 유튜브 MP4 완료'
+    : prog.parked ? '📦 다 구움 — 저장 대기'
     : prog.phase === 'error' ? '✗ 유튜브 MP4 실패'
     : prog.phase === 'aborted' ? '⏹ 중단됨'
     : '🎬 유튜브 MP4 굽는 중';
@@ -114,7 +116,7 @@ export default function Mp4Progress({ prog, onAbort, onClose }) {
       )}
       {prog.phase === 'error' && (
         <div style={{ marginTop: 8, fontSize: 12, color: 'var(--danger)', wordBreak: 'break-all' }}>
-          {prog.error} — .vrew 는 남아 있으니 Vrew 에서 내보낼 수 있습니다
+          {prog.error}{prog.parked ? ' · 구운 MP4 는 이 PC 에 보관했고 다시 굽지 않습니다' : ' — .vrew 는 남아 있으니 Vrew 에서 내보낼 수 있습니다'}
         </div>
       )}
 

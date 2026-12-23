@@ -5,8 +5,8 @@ const path = require('path');
 const { resumePlan } = require('../core/queue-resume');
 const src = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
 const start = src.indexOf('async function runMakeAllCore(opts = {}) {');
-const end = src.indexOf('\nasync function runMakeAllBody', start);
-const build = new Function('S', 'activeItem', 'markItemRun', 'runMakeAllBody', "const workClocks = new WeakMap(); const startWorkClock = it => {it.status='running';markItemRun(it,'start');}; const endWorkClock = (it,phase) => markItemRun(it,'end'); let _mk = null; " + src.slice(start, end) + '; return runMakeAllCore;');
+const end = src.indexOf('\n}\n', start) + 3;
+const build = new Function('S', 'activeItem', 'markItemRun', 'runMakeAllBody', "const workClocks = new WeakMap(); const startWorkClock = it => {it.status='running';markItemRun(it,'start');}; const endWorkClock = (it,phase) => markItemRun(it,'end'); let _mk = null; const _inboxItemEnd = () => {}, _makeWithDrive = runMakeAllBody, DRIVE_CODES = new Set(['MP4_PARKED', 'DRIVE_GONE']); " + src.slice(start, end) + '; return runMakeAllCore;');
 (async () => {
   const it = {id:'a'}, S = {abort:false};
   const mark = (it, phase) => { if (phase === 'start') it.run = {startedAt:1}; else it.run.endedAt = 2; };
@@ -15,6 +15,7 @@ const build = new Function('S', 'activeItem', 'markItemRun', 'runMakeAllBody', "
   assert.equal(it.status, 'interrupted'); assert.notEqual(it.run.completed, true);
   await assert.rejects(run(async () => undefined)); assert.equal(it.status, 'failed');
   await assert.rejects(run(async () => { throw Error('출력 실패'); })); assert.equal(it.status, 'failed');
+  await assert.rejects(run(async () => { throw Object.assign(Error('저장 대기'), {code:'MP4_PARKED'}); }), {code:'MP4_PARKED'}); assert.equal(it.status, 'interrupted');   // 💽 저장 폴더 끊김은 실패가 아니다
   await run(async () => ({completed:true})); assert.equal(it.status,'done'); assert.equal(it.run.completed,true);
   S.abort = true;
   await assert.rejects(run(async () => ({completed:true}), {_fromQueue:true}), {code:'MAKE_ABORTED'});

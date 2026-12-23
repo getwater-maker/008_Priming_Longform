@@ -26,4 +26,18 @@ function writeTextAtomicSync(file, text, opts = {}) {
   throw err;
 }
 
-module.exports = { writeTextAtomicSync, TMP_SUFFIX };
+// 비동기판 — 수백 MB 짜리(.vrew)를 G: 에 쓰는 동안 화면이 멈추지 않게(v1.0.99). 규칙은 위와 같다: 임시 파일에 다 쓴 뒤 rename 한 번.
+async function writeFileAtomic(file, data) {
+  const tmp = file + TMP_SUFFIX;
+  let err = null;
+  try {
+    await fs.promises.writeFile(tmp, data);
+    for (let i = 0; i < 5; i++) {
+      try { await fs.promises.rename(tmp, file); return; }
+      catch (e) { err = e; if (!BUSY.has(e && e.code)) break; await new Promise((r) => setTimeout(r, 40 * (i + 1))); }
+    }
+    throw err;
+  } catch (e) { await fs.promises.unlink(tmp).catch(() => {}); throw e; }
+}
+
+module.exports = { writeTextAtomicSync, writeFileAtomic, TMP_SUFFIX };

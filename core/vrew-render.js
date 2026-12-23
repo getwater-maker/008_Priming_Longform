@@ -1404,7 +1404,6 @@ async function renderVrewToMp4(opts = {}) {
     // mux — 비디오는 다시 인코딩하지 않는다(자막은 이미 구워져 있다)
     t = Date.now();
     st.phase = 'mux'; emit();
-    fs.mkdirSync(path.dirname(opts.outPath), { recursive: true });
     const tmpOut = path.join(tmpDir, 'final.mp4');
     if (voice) {
       await ff(['-y', '-hide_banner', '-loglevel', 'error', '-i', 'silent.mp4', '-i', voice,
@@ -1414,11 +1413,14 @@ async function renderVrewToMp4(opts = {}) {
       await ff(['-y', '-hide_banner', '-loglevel', 'error', '-i', 'silent.mp4', '-c', 'copy', '-movflags', '+faststart', 'final.mp4'],
         { cwd: tmpDir, signal: ctx.children });
     }
-    // 🔑 반쯤 쓰인 파일이 업로드 폴더에 보이지 않게 — 다 만든 뒤 한 번에 옮긴다.
-    //   renameSync 는 드라이브가 다르면 EXDEV 로 실패한다(C:\Temp → G:) → 복사로 넘긴다.
-    try { fs.renameSync(tmpOut, opts.outPath); }
-    catch (_) { fs.copyFileSync(tmpOut, opts.outPath); }
     lap('mux', t);
+    // 🔑 저장은 core/mp4-store 한 곳(v1.0.99) — PC 보관 → 저장 폴더에 임시 이름으로 복사 → 크기 대조 → 이름 바꾸기.
+    //   저장 폴더(G:)가 끊겨도 구운 것을 버리지 않고, 최종 이름에는 온전한 파일만 나타난다. ⛔ 여기서 직접 옮기지 말 것.
+    t = Date.now();
+    st.phase = 'save'; emit();
+    const saved = await require('./mp4-store').save(tmpOut, opts.outPath, { info: opts.keepInfo || null, log, isAborted });
+    if (!saved.ok) return saved;
+    lap('save', t);
 
     const renderSec = (Date.now() - T0) / 1000;
     const durationSec = totalFrames / FPS;

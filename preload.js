@@ -113,6 +113,8 @@ contextBridge.exposeInMainWorld('api', {
   onUrldlProgress: (cb) => ipcRenderer.on('urldl-progress', (_e, d) => cb(d)),
   onSttProgress: (cb) => ipcRenderer.on('stt-progress', (_e, d) => cb(d)),   // 📊 🎧 STT(파일 전사) 진행 패널
   onMp3Progress: (cb) => ipcRenderer.on('mp3-progress', (_e, d) => cb(d)),   // 📊 🎵 mp3 추출 진행 패널(v0.9.31)
+  onDriveWait: (cb) => ipcRenderer.on('drive-wait', (_e, d) => cb(d)),   // 💽 저장 드라이브를 기다리는 중 · 📦 보관 중인 MP4 수
+  driveState: () => ipcRenderer.invoke('drive-state'),
   onMp4Progress: (cb) => ipcRenderer.on('mp4-progress', (_e, d) => cb(d)),
   onMakeProgress: (cb) => ipcRenderer.on('make-progress', (_e, d) => cb(d)),   // 📊 롱폼 ⚡ 만들기 진행 팝업
   onMakePending: (cb) => ipcRenderer.on('make-pending', (_e, d) => cb(d)),     // ⏳ ⚡ 를 누른 대본(줄 서는 중 포함 · 끝나면 null)

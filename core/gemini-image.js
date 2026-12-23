@@ -128,11 +128,12 @@ async function generateImage({ prompt, aspect, key, model, sendAspect, refParts,
 }
 
 // 즉시 이미지 생성 → 파일로 저장. { ok, path } | { ok:false, error }
-async function generateImageToFile({ prompt, aspect, outPathNoExt, key, model, refParts }) {
+async function generateImageToFile({ prompt, aspect, outPathNoExt, key, model, refParts, abortSignal = null }) {
   const r = await generateImage({ prompt, aspect, key, model, refParts });
   if (!r.ok) return r;
   const outPath = outPathNoExt + '.' + r.ext;
-  try { fs.mkdirSync(path.dirname(outPath), { recursive: true }); fs.writeFileSync(outPath, r.buffer); }
+  // 💽 돈을 내고 받은 그림 — 저장 폴더가 끊겼으면 기다렸다 쓴다(v1.0.99)
+  try { await require('./pipeline').retryFs(() => { fs.mkdirSync(path.dirname(outPath), { recursive: true }); fs.writeFileSync(outPath, r.buffer); }, '받은 그림 저장', null, abortSignal || (() => false)); }
   catch (e) { return { ok: false, error: '저장 실패: ' + String((e && e.message) || e) }; }
   return { ok: true, path: outPath };
 }

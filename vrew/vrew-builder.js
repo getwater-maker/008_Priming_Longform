@@ -1584,7 +1584,9 @@ async function _buildVrew({ sentences, groups, vrewPath, opts = {} }, workDir) {
     }
   }
   // 같은 폴더 임시 파일에 다 쓴 뒤 rename — 쓰는 도중 꺼져도 옛 .vrew 가 그대로 남는다(writeZip 도 안에서 toBuffer 를 만든다 · 메모리 같음).
-  require('../core/atomic-write').writeTextAtomicSync(vrewPath, zip.toBuffer());
+  //   💽 저장 폴더(G:)가 끊겼으면 기다렸다가 다시 쓴다(v1.0.99 · 이미 다 모은 것을 버리지 않는다) — opts.retryFs = core/pipeline(중단을 안다)
+  const _write = opts.retryFs || ((fn) => fn());
+  { const _buf = zip.toBuffer(); await _write(() => require('../core/atomic-write').writeFileAtomic(vrewPath, _buf), '.vrew 쓰기'); }
 
   // 🎬 화면 전환 옆 파일 — 있으면 쓰고 없으면 옛 것을 지운다(MP4 렌더러만 읽는다 · Vrew 는 모른다)
   try {
@@ -1593,7 +1595,7 @@ async function _buildVrew({ sentences, groups, vrewPath, opts = {} }, workDir) {
     if (Object.keys(_transByTrack).length) { _fxo.trans = _transByTrack; log(`[Vrew] 🎬 화면 전환 ${Object.keys(_transByTrack).length}곳 — MP4 에만 들어갑니다(.vrew 에는 담기지 않음)`); }
     if (_bgmIntroTid) _fxo.bgmIntro = _bgmIntroTid;   // 🎵 도입부 배경음 트랙 id(MP4 페이드)
     if (_sfxTids.length) { _fxo.sfx = _sfxTids; log(`[Vrew] 🔊 효과음 ${_sfxTids.length}개 — MP4 에서는 울리는 동안 배경음악을 낮춥니다(덕킹 · .vrew 에는 담기지 않음)`); }
-    if (Object.keys(_fxo).length > 1) fs.writeFileSync(_fxp, JSON.stringify(_fxo), 'utf8');
+    if (Object.keys(_fxo).length > 1) await _write(() => fs.writeFileSync(_fxp, JSON.stringify(_fxo), 'utf8'), '화면 전환 옆 파일 쓰기');
     else if (fs.existsSync(_fxp)) fs.rmSync(_fxp, { force: true });
   } catch (_) {}
 

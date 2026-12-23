@@ -128,7 +128,7 @@ async function recordMp4({ outRoot, baseName, mp4Path }) {
  *     그 뒤로는 지문이 비교한다.
  * @returns {Promise<boolean>} 채택했으면 true
  */
-async function adoptIfFresh({ outRoot, baseName, fp, vrewPath, mp4Path = null, inputs, extraPaths = [], slackMs = 2000 }) {
+async function adoptIfFresh({ outRoot, baseName, fp, vrewPath, mp4Path = null, inputs, extraPaths = [], slackMs = 2000, mp4Whole = null }) {
   try {
     if (!fp || readRecord(outRoot, baseName)) return false;
     const vrew = await fileSig(vrewPath);
@@ -144,8 +144,15 @@ async function adoptIfFresh({ outRoot, baseName, fp, vrewPath, mp4Path = null, i
       let st; try { st = await fs.promises.stat(p); } catch { return false; }   // 입력 파일이 하나라도 없으면 채택 안 함
       if (st.isFile() && st.mtimeMs > vrew.mtimeMs + slackMs) return false;
     }
+    if (mp4 && mp4Whole && !(await mp4Whole(mp4Path))) return false;   // 🎬 끝까지 읽히지 않는 MP4 는 채택하지 않는다(v1.0.99 · 반쪽 파일)
     return writeRecord(outRoot, baseName, { fp, builtAt: Date.now(), adopted: true, vrew, mp4: mp4 ? { path: mp4Path, ...mp4 } : null });
   } catch { return false; }
 }
 
-module.exports = { adoptIfFresh, fingerprint, checkUpToDate, recordBuilt, recordMp4, recordPath, readRecord, VOLATILE_KEYS };
+/**
+ * .vrew 를 새로 쓰기 직전 — 옛 기록을 「만드는 중」으로 바꾼다(v1.0.99). 도중에 저장 폴더가 끊기거나 앱이 꺼져
+ *   그림·음성이 빠진 .vrew 가 남아도, 다음에 「기록 없는 완성물」로 채택(adoptIfFresh)되지 않고 새로 만든다. recordBuilt 가 덮어쓴다.
+ */
+function markBuilding({ outRoot, baseName }) { return writeRecord(outRoot, baseName, { fp: '', building: Date.now() }); }
+
+module.exports = { adoptIfFresh, markBuilding, fingerprint, checkUpToDate, recordBuilt, recordMp4, recordPath, readRecord, VOLATILE_KEYS };

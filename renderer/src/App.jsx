@@ -42,6 +42,7 @@ import UrlProgress from './UrlProgress.jsx';
 import SttProgress from './SttProgress.jsx';
 import Mp3Progress from './Mp3Progress.jsx';
 import Mp4Progress from './Mp4Progress.jsx';
+import DriveWait from './DriveWait.jsx';
 import MakeProgress from './MakeProgress.jsx';
 import YtProgress from './YtProgress.jsx';
 import StockDialog from './StockDialog.jsx';
@@ -9147,6 +9148,7 @@ export default function App() {
           onAbort={() => { abort(); }}
           onClose={() => setMakeProg(null)} />
       )}
+      <DriveWait api={api} />
       {mp4Prog && (
         <Mp4Progress prog={mp4Prog}
           onAbort={() => { abort(); }}

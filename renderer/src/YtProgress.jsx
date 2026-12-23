@@ -28,6 +28,7 @@ export default function YtProgress({ prog, onAbort, onClose, openUrl }) {
   const head = prog.phase === 'done' ? '✅ 유튜브 업로드 완료 (비공개)'
     : prog.phase === 'error' ? '✗ 유튜브 업로드 실패'
     : prog.phase === 'aborted' ? '⏹ 업로드 중단됨'
+    : prog.phase === 'wait' ? '💽 저장 드라이브를 기다리는 중'
     : prog.phase === 'prepare' ? '⬆ 유튜브 업로드 준비 중'
     : '⬆ 유튜브 업로드 중';
 
