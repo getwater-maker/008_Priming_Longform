@@ -191,6 +191,11 @@ function listPresets() {
   return presetStore.loadAll().map((p) => ({ name: p.name, engine: p.engine, isDefault: !!p.isDefault, group: p.group || '', startMode: p.startMode || 'longform', videoSound: require('./visual-look').normChanVsound(p.videoSound) }));   // 🔊 채널 기본 영상 소리(② 그룹 메뉴 「볼륨」이 「채널 기본값」으로 보여 준다)
 }
 
+// 🎙 VoxCPM2(이 PC 로컬 음성 엔진 · v1.0.97) 내리기 — 켠 적이 없거나 이 판에 없으면 아무 일도 하지 않는다
+async function releaseVox(why) {
+  try { if (require('./edition').has('voxcpm')) await require('./voxcpm-service').releaseIfUp(why); } catch (_) {}
+}
+
 // ── TTS 매니저 (연결 완료 보장) ──────────────────────────
 //   OmniVoice 는 원격 서버라, 큰 작업 직후·모델 로딩 중엔 헬스체크(3초)를 순간 놓칠 수 있다.
 //   한 번 실패했다고 대본 하나를 통째로 스킵하지 않도록 몇 초 간격으로 재시도한 뒤에만 미가동으로 판정한다.
@@ -199,6 +204,7 @@ async function makeTtsManager(logger, engine, opts = {}) {
   // 🔊 채널(preset)을 받으면 그 채널의 엔진(voiceEngine)으로 — TtsEngines.resolveEngine 한 곳. 문자열이면 그 엔진 그대로.
   engine = TtsEngines.resolveEngine(engine);
   const mgr = getTTS({ logger: log });
+  if (engine !== 'voxcpm') await releaseVox('다른 음성 엔진');   // 🎙 이 프로그램이 켜 둔 VoxCPM2 가 있으면 먼저 내린다(없으면 바로 지나간다)
   await mgr.start();
   // start()는 omnivoice 연결을 await하지 않음 → refreshProvider로 완료 대기
   let ok = await mgr.refreshProvider(engine);
@@ -310,6 +316,7 @@ async function retryFs(fn, what, onLine, abortSignal) {
 // ── 오디오 채우기 ───────────────────────────────────────
 // TTS 는 항상 정속(1.0) 합성 → speedFactor(기본 1.15) 만큼 atempo 로 배속 구운 MP3 로 변환.
 //   배속이 음성에 직접 반영되므로 Vrew 배속(playbackRate) 불필요. 8초 그룹·.vrew 모두 이 음성 사용.
+const voxVerifyHooks = {};   // 🧪 시험이 받아쓰기를 바꿔 끼우는 자리
 async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSignal, speedFactor = 1.15, label = '', onProgress = null, force = false) {
   // 🔑 여기서 던지면 그 대본이 **한 문장도 시도하지 못하고** 죽는다(2026-08-21 사고: 큐 9개가 같은 초에 전멸).
   try {
@@ -395,6 +402,14 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
       speed: 1.0,
       language: p.language,
       seed: p.seed,
+    } : id === 'voxcpm' ? {
+      // 🎙 VoxCPM2 — 목소리는 같은 참조음성 · cfg·steps·instruct 는 OmniVoice 값이라 싣지 않는다(음질 설정은 서버 고정 = VOX_SIG)
+      provider: id,
+      ...voiceOpts(p.voiceCloneRefAudio, p.voiceCloneRefText),
+      engineSig: TtsEngines.VOX_SIG,
+      speed: 1.0,
+      language: p.language,
+      seed: p.seed != null && p.seed !== '' ? p.seed : 1,
     } : {
       provider: p.engine,
       ...voiceOpts(p.voiceCloneRefAudio, p.voiceCloneRefText),
@@ -411,6 +426,7 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
   const engineId = _base.id;
   const engExtra = _base.ex;
   const synthOpts = _base.opts;
+  if (engineId === 'voxcpm' && onLine) onLine(`🔊 음성 엔진 — ${TtsEngines.label(engineId, preset)}`);
   if (engExtra && onLine) onLine(`🔊 음성 엔진 — ${TtsEngines.label(engineId, preset)} (이 채널의 목소리 · 참조음성 대신)`);
   // 🎭 화자별 목소리 — 채널 `preset.speakers`(이름 → 참조음성). 연결 안 된 화자는 채널 기본 목소리로 읽고 알린다.
   //   🔑 캐시 키에 refName/refAudioPath 가 들어가므로 화자마다 다른 키가 된다(목소리끼리 교차 적중 없음).
@@ -486,10 +502,53 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
     try { onProgress(); } catch {}
     _progLast = Date.now();
   };
+  // 💾 합성 결과 → 문장 음성 파일(배속·음량·문장무음 굽기) + s.ttsAudioPath·길이. 못 쓰면 던진다.
+  //   🔑 아래 루프와 VoxCPM2 확인 뒤 다시 쓰기가 같이 쓴다(뒤처리 순서가 두 벌이 되지 않게).
+  const writeVoice = async (s, res) => {
+    // 이 문장에 필요한 게인(dB). 정규화가 꺼져 있거나 이미 목표 근처면 0.
+    let gainDb = 0;
+    if (normTarget != null) {
+      try { gainDb = AudioNorm.gainForTarget(AudioNorm.measureSpeech(res.mp3Buffer), normTarget); } catch { gainDb = 0; }
+    }
+    // 🔇 배속·정규화가 없어도 무음이 있으면 ffmpeg 를 타야 한다(안 그러면 값이 조용히 무시된다).
+    const needFfmpeg = (sf !== 1) || gainDb !== 0 || padSec > 0;
+    if (needFfmpeg) {
+      // 정속 WAV → (배속 + 정규화) 를 ffmpeg 한 번으로. 배속이 걸리면 mp3, 아니면 wav 로 낸다.
+      const toMp3 = (sf !== 1);
+      const wavTmp = path.join(workDir, `_raw_${s.num}.wav`);
+      await retryFs(() => fs.writeFileSync(wavTmp, res.mp3Buffer), `컷${s.num} 임시 WAV 쓰기`, onLine, abortSignal);
+      const out = claimPath(path.join(workDir, `${s.num}.${toMp3 ? 'mp3' : 'wav'}`), s.ttsAudioPath);
+      const ok = encodeTts(wavTmp, out, sf, gainDb, toMp3, padSec);
+      try { fs.unlinkSync(wavTmp); } catch {}
+      // 🔑 길이에 무음을 더한다 — 이 값이 .vrew 타임라인·그룹 길이·⏱챕터·SRT 의 유일한 근거다.
+      if (ok) { s.ttsAudioPath = out; s.ttsDurationSec = res.durationSec / sf + padSec; s.ttsGainDb = gainDb; }
+      else { // ffmpeg 실패 폴백: 정속 WAV 그대로 (배속·정규화 미적용)
+        const wav = claimPath(path.join(workDir, `${s.num}.wav`), s.ttsAudioPath);
+        await retryFs(() => fs.writeFileSync(wav, res.mp3Buffer), `컷${s.num} WAV 쓰기`, onLine, abortSignal);
+        s.ttsAudioPath = wav; s.ttsDurationSec = res.durationSec;
+      }
+    } else {
+      const out = claimPath(path.join(workDir, `${s.num}.wav`), s.ttsAudioPath);
+      await retryFs(() => fs.writeFileSync(out, res.mp3Buffer), `컷${s.num} WAV 쓰기`, onLine, abortSignal);
+      s.ttsAudioPath = out; s.ttsDurationSec = res.durationSec;
+    }
+  };
+  // 🎙 엔진이 섞인 대본(화자만 VoxCPM2 등)은 엔진별로 몰아서 — 그래픽카드의 모델을 문장마다 갈아 끼우지 않게(파일 이름은 문장 번호라 순서와 무관)
+  const isVox = (s) => optsForVoice(s).provider === 'voxcpm';
+  const voxN = sentences.filter((x) => x && isVox(x)).length;
+  const order = (voxN && voxN < sentences.length) ? [...sentences.filter((x) => !isVox(x)), ...sentences.filter(isVox)] : sentences;
+  const voxKeys = new Map();    // 확인 뒤 캐시를 고칠 때 쓸 키
+  // 🔎 VoxCPM2 음성에 「확인 전」 표식(한국어만) — 캐시에 확인 기록이 있으면 그것 · 다른 엔진으로 새로 만들면 옛 VoxCPM2 표식을 지운다
+  const markVox = (s, vox, rec) => {
+    if (!vox) { if (s.backcheck && s.backcheck.engine === 'voxcpm') delete s.backcheck; return; }
+    if (Lang.isForeignLang(Lang.detectLang(s.text))) return;   // 일본어·베트남어는 문장마다 역대조를 이미 했다
+    const r = rec || {};
+    s.backcheck = { lang: 'ko', engine: 'voxcpm', gap: r.gap || 0, audio: s.ttsAudioPath, ...(r.ok != null ? { ok: r.ok, score: r.score } : { pending: true }) };
+  };
   const failed = [];            // 3회 시도해도 안 된 문장 번호 — 끝에 요약하고 .vrew 게이트가 막는다
   let consecFail = 0;           // 연속 실패 수(서버가 죽었는지 판단)
   const MAX_CONSEC_FAIL = 5;
-  for (const s of sentences) {
+  for (const s of order) {
     if (abortSignal && abortSignal()) { if (onLine) onLine('⏹ TTS 중단'); break; }
     // 이미 음성이 있으면 건너뜀 — '비어있는 것만' 채움. (분할 등으로 재구성돼도 문장은 그대로라 재사용)
     //   force=true('🔁 다시 변환') 면 기존 음성·캐시를 모두 무시하고 무조건 재합성.
@@ -509,6 +568,8 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
     //   (v0.3.43 에서 발음사전을 고쳐도 옛 음성이 나오던 것과 같은 계열).
     const sOpts = optsFor(s);
     const cacheKey = TtsCache.keyFor(keyText, sf, { ...sOpts, normDb: normTarget, padSec });
+    const vox = sOpts.provider === 'voxcpm';
+    if (vox) voxKeys.set(s, cacheKey);
     const hit = force ? null : TtsCache.get(cacheKey);
     if (hit) {
       const out = claimPath(path.join(workDir, `${s.num}.${hit.ext}`), s.ttsAudioPath);
@@ -516,6 +577,7 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
       catch { s.ttsAudioPath = hit.file; }
       s.ttsDurationSec = hit.dur;
       s.ttsGenSec = (Date.now() - _genT0) / 1000;
+      markVox(s, vox, hit.vox);
       if (onLine) onLine(`♻ ${label} 컷${s.num}: ${s.ttsDurationSec.toFixed(2)}s 재활용(캐시)`);
       progress(true);   // 캐시 복사는 파일 쓰기(await)가 있어 루프가 쉰다 — 1초 간격이면 충분
       continue;
@@ -609,33 +671,7 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
     // 🔑 **파일 쓰기도 실패한다** — 합성만 감싸면 절반만 막은 것이다(2026-08-21 사고: 컷70 쓰기 ENOENT 로
     //   [서재_0820] 대본 전체가 죽었다). 일시 장애면 재시도하고, 그래도 안 되면 **그 문장만** 건너뛴다.
     try {
-      // 이 문장에 필요한 게인(dB). 정규화가 꺼져 있거나 이미 목표 근처면 0.
-      let gainDb = 0;
-      if (normTarget != null) {
-        try { gainDb = AudioNorm.gainForTarget(AudioNorm.measureSpeech(res.mp3Buffer), normTarget); } catch { gainDb = 0; }
-      }
-      // 🔇 배속·정규화가 없어도 무음이 있으면 ffmpeg 를 타야 한다(안 그러면 값이 조용히 무시된다).
-      const needFfmpeg = (sf !== 1) || gainDb !== 0 || padSec > 0;
-      if (needFfmpeg) {
-        // 정속 WAV → (배속 + 정규화) 를 ffmpeg 한 번으로. 배속이 걸리면 mp3, 아니면 wav 로 낸다.
-        const toMp3 = (sf !== 1);
-        const wavTmp = path.join(workDir, `_raw_${s.num}.wav`);
-        await retryFs(() => fs.writeFileSync(wavTmp, res.mp3Buffer), `컷${s.num} 임시 WAV 쓰기`, onLine, abortSignal);
-        const out = claimPath(path.join(workDir, `${s.num}.${toMp3 ? 'mp3' : 'wav'}`), s.ttsAudioPath);
-        const ok = encodeTts(wavTmp, out, sf, gainDb, toMp3, padSec);
-        try { fs.unlinkSync(wavTmp); } catch {}
-        // 🔑 길이에 무음을 더한다 — 이 값이 .vrew 타임라인·그룹 길이·⏱챕터·SRT 의 유일한 근거다.
-        if (ok) { s.ttsAudioPath = out; s.ttsDurationSec = res.durationSec / sf + padSec; s.ttsGainDb = gainDb; }
-        else { // ffmpeg 실패 폴백: 정속 WAV 그대로 (배속·정규화 미적용)
-          const wav = claimPath(path.join(workDir, `${s.num}.wav`), s.ttsAudioPath);
-          await retryFs(() => fs.writeFileSync(wav, res.mp3Buffer), `컷${s.num} WAV 쓰기`, onLine, abortSignal);
-          s.ttsAudioPath = wav; s.ttsDurationSec = res.durationSec;
-        }
-      } else {
-        const out = claimPath(path.join(workDir, `${s.num}.wav`), s.ttsAudioPath);
-        await retryFs(() => fs.writeFileSync(out, res.mp3Buffer), `컷${s.num} WAV 쓰기`, onLine, abortSignal);
-        s.ttsAudioPath = out; s.ttsDurationSec = res.durationSec;
-      }
+      await writeVoice(s, res);
     } catch (e) {
       failed.push(s.num);
       consecFail++;
@@ -646,14 +682,37 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
       }
       continue;   // 다음 문장으로
     }
+    markVox(s, vox, { gap: res.innerGapSec || 0 });
     if (s.backcheck) s.backcheck.audio = s.ttsAudioPath;   // 이 결과가 어느 음성 파일에 대한 것인지(작업본 복원 때 대조)
     s.ttsGenSec = (Date.now() - _genT0) / 1000; // 이 문장 생성에 걸린 실시간(초)
     // 캐시에 저장(다음 동일 작업 시 재활용)
-    try { TtsCache.put(cacheKey, s.ttsAudioPath, s.ttsDurationSec, path.extname(s.ttsAudioPath).slice(1).toLowerCase() || 'wav'); } catch {}
-    if (onLine) onLine(`tts ${label} 컷${s.num}: ${s.ttsDurationSec.toFixed(2)}s${sf !== 1 ? ` (${sf}x)` : ''}${s.ttsGainDb ? ` · 음량 ${s.ttsGainDb > 0 ? '+' : ''}${s.ttsGainDb}dB` : ''}${s.ttsSeedSwapped ? ` · 시드 교체(${s.ttsSeedSwapped})` : ''}${res.leadBreathSec ? ' · 😮‍💨 앞 숨 지움' : ''}${s.backcheck ? (s.backcheck.unknown ? ' · 🔎 확인 불가' : ` · 🔎 ${Math.round(s.backcheck.score * 100)}%`) : ''} · 생성 ${s.ttsGenSec.toFixed(1)}s`);
+    try { TtsCache.put(cacheKey, s.ttsAudioPath, s.ttsDurationSec, path.extname(s.ttsAudioPath).slice(1).toLowerCase() || 'wav', vox ? { gap: res.innerGapSec || 0 } : undefined); } catch {}
+    if (onLine) onLine(`tts ${label} 컷${s.num}: ${s.ttsDurationSec.toFixed(2)}s${sf !== 1 ? ` (${sf}x)` : ''}${s.ttsGainDb ? ` · 음량 ${s.ttsGainDb > 0 ? '+' : ''}${s.ttsGainDb}dB` : ''}${s.ttsSeedSwapped ? ` · 시드 교체(${s.ttsSeedSwapped})` : ''}${res.leadBreathSec ? ' · 😮‍💨 앞 숨 지움' : ''}${res.parts > 1 ? ` · ${res.parts}번에 나눠 읽음` : ''}${s.backcheck && !s.backcheck.pending ? (s.backcheck.unknown ? ' · 🔎 확인 불가' : ` · 🔎 ${Math.round(s.backcheck.score * 100)}%`) : ''} · 생성 ${s.ttsGenSec.toFixed(1)}s`);
     // 문장 한 개 변환 완료 → 화면 갱신(시간 표시). 1초에 한 번까지(TTS_PROGRESS_GAP_MS) — 나머지는 다음 갱신·끝에 같이 나간다.
     progress(true);
     } finally { delete s.ttsStatus; }
+  }
+  // 🔎 VoxCPM2 음성 확인 — 다 만든 뒤 몰아서 받아쓰기로 대조하고 틀린 문장만 다시 만든다(core/vox-verify). 작은 작업은 다음 큰 작업 때 함께.
+  if (voxN && !(abortSignal && abortSignal())) {
+    try {
+      const VV = require('./vox-verify');
+      const todo = sentences.filter((x) => x && isVox(x) && VV.isPending(x));
+      if (todo.length && sentences.length <= VV.SMALL_JOB) { if (onLine) onLine('🔎 받아쓰기 확인은 전체 음성을 만들 때 함께 합니다'); }
+      else if (todo.length) {
+        const voxSvc = require('./voxcpm-service').service();
+        const save = (s, rec) => { s.backcheck = { ...rec, audio: s.ttsAudioPath }; const k = voxKeys.get(s); if (k && !(s.quiet && s.quiet.out === s.ttsAudioPath)) { try { TtsCache.put(k, s.ttsAudioPath, s.ttsDurationSec, path.extname(s.ttsAudioPath).slice(1).toLowerCase() || 'wav', { gap: rec.gap || 0, ok: rec.ok, score: rec.score }); } catch {} } };
+        await VV.run(todo, {
+          log: onLine || (() => {}), aborted: abortSignal || (() => false),
+          transcribe: voxVerifyHooks.transcribe || ((f) => require('../tts/asr-client').transcribe(f, { language: 'ko', timeoutMs: 180000 })),
+          release: (why) => voxSvc.release(why), freeAsr: () => voxSvc.freeAsr(),
+          sayText: (s) => (typeof ttsMgr.processText === 'function' ? ttsMgr.processText(s.ttsText || s.text) : (s.ttsText || s.text)),
+          seedOf: (s) => optsFor(s).seed,
+          synth: async (s, seed) => { const r = await ttsMgr.synthesize(s.ttsText || s.text, { ...optsFor(s), seed, onGpuWait: onLine, gpuWaitAborted: abortSignal }); assertRealAudio(r, s.num); return r; },
+          commit: async (s, res, rec) => { await writeVoice(s, res); if (rec.seed) s.ttsSeedSwapped = rec.seed; save(s, rec); progress(true); },
+          mark: (s, rec) => save(s, rec),
+        });
+      }
+    } catch (e) { if (onLine) onLine('⚠ 🔎 음성 확인을 마치지 못했습니다(음성은 그대로 씁니다): ' + e.message); }
   }
   if (_progPending && onProgress) { try { onProgress(); } catch {} }   // 몰아 둔 갱신 — 루프가 끝나면(중단·break 포함) 반드시 한 번
   // 🔎 역대조 결과표 — 일본어·베트남어 문장이 있을 때만(대본마다 한 장, tts-N 옆). 본부(아도나이로이)가 이 파일로 편마다 판정한다.
@@ -1002,7 +1061,7 @@ function sanitize(name) {
 
 module.exports = { setRoyHook, setPauseHook, speakerVoiceMap, nudgePromptForRetry,
   parseScript, parseScriptText, toDTO, getPreset, setPresetOverride, listPresets,
-  makeTtsManager, fillTts, fillTtsList, quietPass, fillSilent, fillSilentYield, buildProjectVrew, vrewInputsOf, pausePlanOf, userPauseWins, sanitize,
+  makeTtsManager, releaseVox, _voxVerifyHooks: voxVerifyHooks, fillTts, fillTtsList, quietPass, fillSilent, fillSilentYield, buildProjectVrew, vrewInputsOf, pausePlanOf, userPauseWins, sanitize,
   writeSrt,
   buildImagePrompt, normalizePromptNegations, modestyClause, POS_MODEST, PERSON_RE,
   retryFs, isTransientFsError, claimPath, IMG_EXTS,

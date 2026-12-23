@@ -311,6 +311,17 @@ function scriptVoicePreset(preset, pr) {
 }
 // 이 문장이 「내레이션(대본 기본) 목소리」로 읽히는가 — 화자 목소리(이 대본 → 채널)가 있는 화자는 아니다
 function _readsBaseVoice(pr, s, chanSpk) { return !(s.speaker && ((pr.spkVoices && pr.spkVoices[s.speaker]) || (chanSpk && chanSpk[s.speaker]))); }
+// 음성 엔진을 못 쓸 때의 한 줄 — VoxCPM2 는 까닭(이 PC 에 없음)을 그대로 알린다
+function ttsDownMsg(preset) {
+  const id = TtsEngines.resolveEngine(preset);
+  if (id === 'voxcpm') return voxInfo().why || 'VoxCPM2 를 쓸 수 없습니다';
+  return `TTS 엔진 '${id}' 미가동 (서버 또는 API 키 확인)`;
+}
+// 🎙 VoxCPM2 가 이 PC 에 있나(파일만 본다 · 서버를 켜지 않는다)
+function voxInfo() {
+  if (!feat('voxcpm')) return { installed: false, why: '이 판에는 없는 음성 엔진입니다' };
+  try { return require('./core/voxcpm-service').service().info(); } catch (e) { return { installed: false, why: e.message }; }
+}
 // 채널이 실제로 쓰는 목소리를 사람이 읽는 한 줄로 — 「어느 목소리로 만들었나」를 로그만 보고 알 수 있게.
 function voiceLabel(preset) {
   if (!preset) return '⚠ 채널 없음';
@@ -1780,6 +1791,7 @@ async function syncRefAudioToServer(serverNames) {
   if (_refSyncBusy) return 0;                    // 이미 진행 중 — 재진입 금지(중복 업로드 방지)
   _refSyncBusy = true;
   try {
+    if (process.env.PRIMING_REF_DIR) return 0;   // 🧪 시험용 목소리 폴더의 가짜 소리를 공용 라이브러리에 올리지 않는다(v1.0.97)
     const dir = REF_DIR();
     const have = new Set((serverNames || []).map((v) => String((v && v.name) || v || '')));
     for (const d of (serverNames && serverNames.deleted) || []) have.add(String(d));   // 🗑 다른 PC(또는 여기)에서 지운 목소리는 다시 올리지 않는다(v0.7.2)
@@ -1872,6 +1884,7 @@ ipcMain.handle('set-qwen-design-config', (_e, args = {}) => {
 });
 ipcMain.handle('qwen-design-start', async () => {
   // 원격 모드는 이 PC GPU 를 쓰지 않으므로 음악 생성 중이어도 허용.
+  await P.releaseVox('보이스디자인');   // 🎙 켜 둔 VoxCPM2 를 먼저 내린다(그래픽 메모리)
   const r = await QD.start(log).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
   if (r && r.ok) S.voiceDesignActive = true;
   return r;
@@ -3039,9 +3052,9 @@ ipcMain.handle('tts-build', (_e, args = {}) => enqueueTtsJob('전체 TTS 변환'
     S.preset = P.getPreset(presetName);
     if (!S.preset) throw new Error('프리셋을 찾을 수 없습니다.');
     const _pv = scriptVoicePreset(S.preset, S.parsed.projects[0]);
-    log(`🎙 전체 TTS — ${voiceLabel(_pv)} · 배속 ${speed}x (${_pv.engine}) 연결 중…`);
+    log(`🎙 전체 TTS — ${voiceLabel(_pv)} · 배속 ${speed}x (${TtsEngines.resolveEngine(_pv)}) 연결 중…`);
     const { mgr, ok } = await P.makeTtsManager(log, _pv);
-    if (!ok) throw new Error(`TTS 엔진 '${TtsEngines.resolveEngine(_pv)}' 미가동 (서버 또는 API 키 확인)`);
+    if (!ok) throw new Error(ttsDownMsg(_pv));
     S.ttsMgr = mgr;
   }
 
@@ -5854,6 +5867,7 @@ async function verifyRestoredAudio(parsed, outRootGuess) {
 //   🔑 다른 PC 가 최근 3분 안에 합성했거나 합성 중이면 서버가 거절한다(아내 PC 보호 · 판정은 서버 한 곳).
 //   다시 올리기는 provider.init()(= makeTtsManager) 의 wake 가 한다 · 옛 서버(404)·연결 실패는 아무것도 안 한다(fail-open).
 async function omniRelease(ttsMgr) {
+  await P.releaseVox('음성 단계 끝');   // 🎙 VoxCPM2 를 켰으면 내린다(그림 단계에 그래픽 메모리를 비워 준다)
   try {
     const pv = ttsMgr && ttsMgr.getProvider && ttsMgr.getProvider('omnivoice');
     if (!pv || typeof pv.release !== 'function') return;
@@ -7010,9 +7024,10 @@ ipcMain.handle('tts-engines-get', async () => {
     if (id === 'mai') return { voices: VC.MAI, at: 0 };
     return { voices: (c && c.voices) || [], at: c ? c.at : 0 };
   };
-  const engines = TE.ENGINES.map((e) => ({
-    ...e, ...(e.id === 'omnivoice' ? {} : voicesOf(e.id)),
-    prices: e.id === 'omnivoice' ? { _: TE.priceLine('omnivoice') } : Object.fromEntries((e.models || []).map((m) => [m.id, TE.priceLine(e.id, m.id)])),
+  const vx = voxInfo();
+  const engines = TE.ENGINES.filter((e) => e.id !== 'voxcpm' || feat('voxcpm')).map((e) => ({
+    ...e, ...(TE.usesRef(e.id) ? {} : voicesOf(e.id)), ...(e.id === 'voxcpm' ? { unavailable: vx.installed ? '' : (vx.why || '이 PC 에서는 쓸 수 없음') } : {}),
+    prices: TE.usesRef(e.id) ? { _: TE.priceLine(e.id) } : Object.fromEntries((e.models || []).map((m) => [m.id, TE.priceLine(e.id, m.id)])),
     unit: Object.fromEntries((e.models || []).map((m) => [m.id, TE.unitFor(m.id)])),   // 🎉 기간 할인 반영(TE.unitFor 한 곳)
     promos: TE.promosOf(e.id),
     faces: Object.fromEntries(Object.entries(_faceFiles(e.id)).map(([k, v]) => [k, v])),
@@ -7053,7 +7068,7 @@ ipcMain.handle('tts-engines-save', async (_e, args = {}) => {
       const ve = ch.voiceEngine && TE.ENGINE_IDS.includes(ch.voiceEngine.id) ? { ...ch.voiceEngine } : { id: 'omnivoice' };
       const patch = { voiceEngine: ve };
       // OmniVoice 카드 = 이 채널의 참조음성(채널편집 🎙 과 같은 칸) — 서버 목소리(srv:)일 때만 바꾼다(빈 값으로 지우지 않는다)
-      if (ve.id === 'omnivoice' && /^srv:./.test(String(ch.ref || ''))) patch.voiceCloneRefAudio = String(ch.ref);
+      if (TE.usesRef(ve.id) && /^srv:./.test(String(ch.ref || ''))) patch.voiceCloneRefAudio = String(ch.ref);
       Store.update(p.id, patch);
       done.push(`${p.name} → ${TE.label(ve.id, { voiceEngine: ve })}${patch.voiceCloneRefAudio ? ' ☁ ' + patch.voiceCloneRefAudio.slice(4) : ''}`);
     }
@@ -7292,7 +7307,7 @@ ipcMain.handle('tts-engine-test', async (_e, args = {}) => {
     }
     const mgr = require('./tts/tts-manager').getInstance({ logger: log });
     await mgr.start();
-    if (!(await mgr.refreshProvider(id))) return { ok: false, error: id === 'omnivoice' ? 'OmniVoice 서버에 연결하지 못했습니다' : 'API 키가 없습니다 — 키를 넣고 다시 누르세요' };
+    if (!(await mgr.refreshProvider(id))) return { ok: false, error: id === 'voxcpm' ? voxInfo().why : id === 'omnivoice' ? 'OmniVoice 서버에 연결하지 못했습니다' : 'API 키가 없습니다 — 키를 넣고 다시 누르세요' };
     const text = SAMPLE_TEXT[lang] || SAMPLE_TEXT.en;
     let opts;
     if (e.paid) {
@@ -7301,7 +7316,7 @@ ipcMain.handle('tts-engine-test', async (_e, args = {}) => {
     } else {
       const pr = pr0;
       const rv = String(voice || pr.voiceCloneRefAudio || '');
-      opts = { provider: 'omnivoice', refName: rv.startsWith('srv:') ? rv.slice(4) : undefined, refAudioPath: rv && !rv.startsWith('srv:') ? rv : undefined, refText: rv && !rv.startsWith('srv:') ? (pr.voiceCloneRefText || undefined) : undefined, language: lang, seed: pr.seed };
+      opts = { provider: id, ...(id === 'voxcpm' ? { onGpuWait: log, maxWaitMs: 180000 } : {}), refName: rv.startsWith('srv:') ? rv.slice(4) : undefined, refAudioPath: rv && !rv.startsWith('srv:') ? rv : undefined, refText: rv && !rv.startsWith('srv:') ? (pr.voiceCloneRefText || undefined) : undefined, language: lang, seed: pr.seed };
     }
     const t0 = Date.now();
     const r = await mgr.synthesize(text, opts);
@@ -7389,7 +7404,7 @@ async function _channelFaceInfo(chName) {
   let gender = '', desc = '', how = '';
   if (cv.id === 'mai') { const v = require('./tts/voice-catalogs').MAI.find((m) => m.id === cv.voice); if (v) { gender = v.gender; desc = v.desc; } }
   else if (cv.id === 'gemini') { const v = require('./tts/voice-catalogs').GEMINI.find((m) => m.id === cv.voice); if (v) { gender = v.gender; desc = v.desc; } }
-  else if (cv.id === 'omnivoice') {
+  else if (TE.usesRef(cv.id)) {
     const ref = String(p.voiceCloneRefAudio || '');
     const nm = ref.replace(/^srv:/, '').replace(/^.*[\\/]/, '');
     if (/남성|남자|male/i.test(nm)) gender = 'male'; else if (/여성|여자|female/i.test(nm)) gender = 'female';
@@ -7978,7 +7993,7 @@ function projectsFromSnapshot(snap) {
         if (ss.speaker) s.speaker = ss.speaker;               // [이름] 대사 — 화자 목소리
         if (Array.isArray(ss.capSpans) && ss.capSpans.length) s.capSpans = ss.capSpans;   // 🎨 줄별·글자별 자막 서식
         if (Array.isArray(ss.capBreaks) && ss.capBreaks.length) s.capBreaks = ss.capBreaks;   // ✂ 사람이 정한 자막 줄 나눔
-        if (ss.bc && ss.bc.audio && ss.bc.audio === ss.ttsAudioPath) s.backcheck = ss.bc;   // 🔎 역대조 결과(그 음성 파일에 대한 것일 때만)
+        if (ss.bc && ss.bc.audio && (ss.bc.audio === ss.ttsAudioPath || (ss.bc.engine === 'voxcpm' && ss.q && ss.bc.audio === ss.q.src))) s.backcheck = ss.bc;   // 🔎 역대조 결과(그 음성 파일에 대한 것일 때만)
         if (ss.q && ss.q.out && ss.q.out === s.ttsAudioPath) s.quiet = ss.q;   // ✂ 쉼 줄인 사본이면 원본을 기억(끄면 원본으로)
         if (ss.cs) s.clipSpeed = ss.cs;   // ⏩ 클립 배속
         if (ss.qo) s.quietOver = ss.qo;   // ✂ 이 클립만의 무음 구간 줄이기
@@ -8090,7 +8105,7 @@ function overlaySnapshot(parsed, snap) {
         if ((ss.tt || null) !== (s.ttsText || null)) return;
         if (Array.isArray(ss.capSpans) && ss.capSpans.length && ss.text === s.text) s.capSpans = ss.capSpans;   // 🎨 자막 서식(글자 위치 기준이라 글이 같을 때만)
         if (Array.isArray(ss.capBreaks) && ss.capBreaks.length && ss.text === s.text) s.capBreaks = ss.capBreaks;   // ✂ 줄 나눔(같은 이유)
-        if (ss.bc && ss.bc.audio && ss.bc.audio === ss.ttsAudioPath && ss.text === s.text) s.backcheck = ss.bc;   // 🔎 역대조 결과(같은 문장·같은 음성일 때만)
+        if (ss.bc && ss.bc.audio && (ss.bc.audio === ss.ttsAudioPath || (ss.bc.engine === 'voxcpm' && ss.q && ss.bc.audio === ss.q.src)) && ss.text === s.text) s.backcheck = ss.bc;   // 🔎 역대조 결과(같은 문장·같은 음성일 때만)
         if ((ss.speaker || null) !== (s.speaker || null)) return; // 🎭 화자가 바뀜(대본에 [이름] 을 붙이거나 뗌) → 옛 목소리 음성을 쓰지 않는다
         if (ss.ttsAudioPath && fs.existsSync(ss.ttsAudioPath)) { s.ttsAudioPath = ss.ttsAudioPath; s.ttsDurationSec = ss.ttsDurationSec || null; if (ss.q && ss.q.out === ss.ttsAudioPath) s.quiet = ss.q; }
         if (ss.cs && ss.text === s.text) s.clipSpeed = ss.cs;   // ⏩ 클립 배속(같은 문장일 때만)
@@ -8555,7 +8570,7 @@ async function runMakeAllBody(opts = {}) {
   if (!dry && !skipTts && preset) {
     const _pv = scriptVoicePreset(preset, parsed && parsed.projects && parsed.projects[0]);
     const { mgr, ok } = await P.makeTtsManager(log, _pv);
-    if (!ok) throw new Error(`TTS 엔진 '${TtsEngines.resolveEngine(_pv)}' 미가동 (서버 또는 API 키 확인)`);
+    if (!ok) throw new Error(ttsDownMsg(_pv));
     ttsMgr = mgr;
   }
   try { fs.mkdirSync(outRoot, { recursive: true }); } catch {}
@@ -8625,6 +8640,7 @@ async function runMakeAllBody(opts = {}) {
       S.timings.tts += (Date.now() - t0) / 1000;
       pushDtoUpdate();
     }
+    if (!dry) await P.releaseVox('음성 단계 끝');   // 🎙 그림이 「음성 끝」을 보고 시작하기 전에 VoxCPM2 를 내린다
     ttsStageDone = true;
     _mk && _mk.end('tts');
     if (!dry && !S.abort) await omniRelease(ttsMgr);   // 💤 음성이 끝났으면 TTS 서버가 RAM·VRAM 을 비우게(이미지가 느려지지 않게)
@@ -8816,7 +8832,7 @@ async function runMakeAllBody(opts = {}) {
         const dirs = shortsDirs(outRoot, pr.shortsNum);
         try {
           if (dry) await P.fillSilentYield({ sentences: lack }, dirs.tts, () => S.abort);
-          else { await omniWake(ttsMgr); await P.fillTtsList(lack, scriptVoicePreset(preset, pr), ttsMgr, dirs.tts, log, () => S.abort, speed, '보충', pushDtoUpdate); await omniRelease(ttsMgr); }
+          else { if (TtsEngines.resolveEngine(scriptVoicePreset(preset, pr)) !== 'voxcpm') await omniWake(ttsMgr); await P.fillTtsList(lack, scriptVoicePreset(preset, pr), ttsMgr, dirs.tts, log, () => S.abort, speed, '보충', pushDtoUpdate); await omniRelease(ttsMgr); }
         } catch (e) { log(`⚠ ${prLabel(pr)} 음성 보충 오류: ${e.message}`); }
         const left = missingTtsNums(pr).length;
         log(left ? `⛔ ${prLabel(pr)} — 보충 뒤에도 음성 없는 문장 ${left}개` : `✓ ${prLabel(pr)} — 빠진 음성 ${lack.length}개 보충 완료`);
@@ -10229,7 +10245,7 @@ ipcMain.handle('tts-group', (_e, args = {}) => enqueueTtsJob('그룹 TTS 변환'
   const preset = scriptVoicePreset(resolvePreset(presetName), pr);   // 🔑 이름이 이긴다 — 낡은 전역이 남의 채널 목소리를 끌고 오지 않게 · 🎙 대본 목소리
   if (!preset) throw new Error('프리셋을 찾을 수 없습니다.');
   const { mgr, ok } = await P.makeTtsManager(log, preset);
-  if (!ok) throw new Error(`TTS 엔진 '${TtsEngines.resolveEngine(preset)}' 미가동 (서버 또는 API 키 확인)`);
+  if (!ok) throw new Error(ttsDownMsg(preset));
   const ttsDir = shortsDirs(S.outRoot, shortsNum).tts;
   const sents = pr.getSentencesOfGroup(g);
   resetWorkAbort();
@@ -10357,7 +10373,9 @@ function _runOnLanes(lanes, label, fn) {
     const ko = { tts: 'TTS', image: '이미지', localGpu: '내 PC GPU', upscale: '영상 업스케일' };
     log(`⏳ ${label} — ${busy.map((k) => ko[k]).join('·')} 작업이 끝난 뒤 시작합니다 (앞에 ${Math.max(...busy.map((k) => _lanePending[k])) - 1}건)`);
   }
-  const p = Promise.allSettled(prev).then(() => withAwake(label, () => { const ctx = workContext.getStore(); if (ctx) ctx.start(); return fn(); }));
+  // 🎙 음성이 아닌 GPU 작업(로컬 그림·영상·받아쓰기)이 시작되면 켜 둔 VoxCPM2 를 먼저 내린다
+  const clearGpu = lanes.includes('localGpu') && !lanes.includes('tts') ? () => P.releaseVox(label) : null;
+  const p = (clearGpu ? Promise.allSettled(prev).then(clearGpu) : Promise.allSettled(prev)).then(() => withAwake(label, () => { const ctx = workContext.getStore(); if (ctx) ctx.start(); return fn(); }));
   const done = () => { for (const k of lanes) _lanePending[k]--; };
   const tail = p.then(done, done);
   for (const k of lanes) _LANES[k] = tail;
@@ -10616,7 +10634,7 @@ ipcMain.handle('clip-voice-preview', (_e, args = {}) => enqueueTtsJob('미리 �
   const preset = scriptVoicePreset(resolvePreset(args.presetName || null), c.pr);
   if (!preset) return { ok: false, error: '프리셋을 찾을 수 없습니다' };
   const { mgr, ok } = await P.makeTtsManager(log, preset);
-  if (!ok) return { ok: false, error: `TTS 엔진 '${TtsEngines.resolveEngine(preset)}' 미가동 (서버 또는 API 키 확인)` };
+  if (!ok) return { ok: false, error: ttsDownMsg(preset) };
   const sp = (args.speed && Number(args.speed) > 0) ? Number(args.speed) : 1.0;
   const fake = { id: '__clip_preview', num: 'preview_' + Date.now().toString(36), text, speaker: args.speaker || null, isIntro: false };
   const dir = path.join(os.tmpdir(), 'priming-voice-preview');
@@ -12822,7 +12840,7 @@ ipcMain.handle('tts-sentences', (_e, args = {}) => enqueueTtsJob('클립 음성 
   const preset = scriptVoicePreset(resolvePreset(args.presetName || null), pr);   // 🎙 대본 목소리(클립 목소리는 fillTtsList 가 문장마다)
   if (!preset) throw new Error('프리셋을 찾을 수 없습니다.');
   const { mgr, ok } = await P.makeTtsManager(log, preset);
-  if (!ok) throw new Error(`TTS 엔진 '${TtsEngines.resolveEngine(preset)}' 미가동 (서버 또는 API 키 확인)`);
+  if (!ok) throw new Error(ttsDownMsg(preset));
   const roll = !!args.roll;
   const usePreset = roll ? { ...preset, seed: Math.floor(Math.random() * 1e9) } : preset;
   const sp = (args.speed && Number(args.speed) > 0) ? Number(args.speed) : 1.0;
@@ -13429,6 +13447,8 @@ function _musicGpuBusy() {
   if (_lanePending.localGpu > 0 || _lanePending.tts > 0) return '음성·그림 만들기';
   return null;
 }
+// 만들기 직전에 부르는 쪽 — 비어 있으면 켜 둔 VoxCPM2 를 내린다(상태만 볼 때는 _musicGpuBusy)
+function _musicGpuGate() { const w = _musicGpuBusy(); if (!w) P.releaseVox('음악·효과음'); return w; }
 function musicSvc() {
   if (_music) return _music;
   const { MusicService } = require('./core/music-service');
@@ -13438,7 +13458,7 @@ function musicSvc() {
     defaultEnginePath: process.env.PM_MUSIC_HOME ? '' : aceHome,   // 🧪 시험은 진짜 엔진을 켜지 않는다
     // 🧪 E2E 가짜 엔진 포트(PM_UI_SMOKE 일 때만 — 로이 PC 의 진짜 엔진(23765)을 시험이 건드리지 않게)
     ports: process.env.PM_UI_SMOKE && Number(process.env.PM_MUSIC_PORT) > 0 ? [Number(process.env.PM_MUSIC_PORT), Number(process.env.PM_MUSIC_PORT)] : undefined,
-    gpuBusy: _musicGpuBusy,
+    gpuBusy: _musicGpuGate,
     spawnEngine: (ps1) => { _spawnPs1Hidden(ps1, '🎵 음악 엔진'); log('🎵 음악 엔진 켜는 중 — 모델을 올리는 데 몇 분 걸립니다'); },
     // 🎵 [엔진 켜기]는 공식 ACE Music 데스크톱 앱이 있으면 그것을(경로 = LOCALAPPDATA 기준 · 없으면 start.ps1 · v1.0.91) — 🧪 시험은 빼고
     desktopExe: process.env.PM_MUSIC_HOME || process.env.PM_UI_SMOKE ? '' : require('./core/music-service').aceDesktopExe(),
@@ -13538,7 +13558,7 @@ function _musicEngineState() { return musicSvc().status().then((s) => s.state).c
 const MUSIC_MCP_METHODS = {
   hello: async (a) => { MAC().noteSeen(musicSvc().home, a && a.client, a && a.version); logToFile(`🎵 [음악 MCP] 연결됨 — ${String((a && a.client) || '?').slice(0, 40)}`); _musicNotify(); return { ok: true }; },
   status: async () => {
-    const m = musicSvc(); const st = await m.status(); const why = m.gpuBusy(); const sx = await sfxSvc().status();
+    const m = musicSvc(); const st = await m.status(); const why = _musicGpuBusy(); const sx = await sfxSvc().status();
     const MPh = require('./core/music-phase');
     const label = MPh.ENGINE_LABEL[st.state] || st.state;
     return {
@@ -14791,7 +14811,7 @@ ipcMain.handle('intro-video-prep', async (_e, args = {}) => {
   resetWorkAbort();
   log(`🎬 도입부 ${introSents.length}문장 TTS 후 10초 재배치… (${voiceLabel(preset)})`);
   const { mgr, ok } = await P.makeTtsManager(log, preset);
-  if (!ok) throw new Error(`TTS 엔진 '${TtsEngines.resolveEngine(preset)}' 미가동 (서버 또는 API 키 확인)`);
+  if (!ok) throw new Error(ttsDownMsg(preset));
   const ttsDir = shortsDirs(S.outRoot, pr.shortsNum).tts;
   await P.fillTtsList(introSents, preset, mgr, ttsDir, log, () => S.abort, speed, '도입부', pushDtoUpdate);
   try { await mgr.stop(); } catch {}

@@ -3,6 +3,7 @@
 //   목소리 = 내장(Gemini 30 · MAI 97) + API(Gemini 확장 · 타입캐스트 · ElevenLabs) + OmniVoice 서버 공용 목소리.
 //   🔈 샘플 = 회사 샘플(무료) → 이 PC 참조음성 파일(OmniVoice) → 한 번 만들어 **저장**(다음부터 무료).
 //   🔑 저장은 main(tts-engines-save) 한 곳 — 채널 = preset.voiceEngine(+OmniVoice 면 참조음성) · 키 원문은 받지 않는다.
+import { isRefEngine } from './lib/ref-engines.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import api from './lib/ipc.js';
 import VF from '../../core/voice-facets.js';   // 성별·연령대 판별(거르기)
@@ -33,7 +34,7 @@ const wonTxt = (usd, rate) => { if (usd == null) return '?'; if (usd === 0) retu
 
 // 요금 추정 — main tts-engines.estimateUsd 와 같은 식(단가표는 main 이 내려준다)
 function estUsd(engId, unit, chars, koCps) {
-  if (engId === 'omnivoice') return 0;
+  if (isRefEngine(engId)) return 0;
   if (!unit) return null;
   const n = Math.max(0, Number(chars) || 0);
   return unit.kind === 'char' ? n * unit.usd : (n / (koCps || 7)) * unit.usd;
@@ -126,22 +127,23 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
   const eng = data && data.engines.find((e) => e.id === tab);
   const dr = drafts[chan] || { id: 'omnivoice', ref: '', cfg: {} };
   const c = dr.cfg[tab] || {};
+  const vt = isRefEngine(tab) ? 'omnivoice' : tab;   // 목소리 카드·얼굴의 출처 — VoxCPM2 는 OmniVoice 와 같은 참조음성을 쓴다
   const model = eng && eng.paid ? (c.model && eng.models.some((m) => m.id === c.model) ? c.model : eng.models[0].id) : '';
   const k = (data && data.keys[tab]) || {};
   const kd = keys[tab] || {};
   const hasKey = (id) => { const kk = (data && data.keys[id]) || {}; const dd = keys[id] || {}; return (kk.has && !dd.clear) || !!String(dd.key || '').trim(); };
   const patchDraft = (fn) => { setDrafts((all) => ({ ...all, [chan]: fn(all[chan] || { id: 'omnivoice', ref: '', cfg: {} }) })); setDirty((x) => ({ ...x, [chan]: true })); };
   const setCfg = (patch) => patchDraft((d) => ({ ...d, cfg: { ...d.cfg, [tab]: { ...(d.cfg[tab] || {}), ...patch } } }));
-  const pickVoice = (v) => patchDraft((d) => (tab === 'omnivoice'
-    ? { ...d, id: 'omnivoice', ref: v.id }
+  const pickVoice = (v) => (eng && eng.unavailable) ? setMsg('⚠ ' + eng.unavailable) : patchDraft((d) => (isRefEngine(tab)
+    ? { ...d, id: tab, ref: v.id }
     : { ...d, id: tab, cfg: { ...d.cfg, [tab]: { ...(d.cfg[tab] || {}), model, voice: v.id } } }));
-  const isSel = (v) => dr.id === tab && (tab === 'omnivoice' ? dr.ref === v.id : (c.voice || '') === v.id);
+  const isSel = (v) => dr.id === tab && (isRefEngine(tab) ? dr.ref === v.id : (c.voice || '') === v.id);
 
   // 탭을 열면 목록을 자동으로(OmniVoice = 서버 · 타입캐스트·ElevenLabs = 키가 있고 아직 없을 때)
   useEffect(() => {
     if (!data || triedRef.current[tab]) return;
     triedRef.current[tab] = true;
-    if (tab === 'omnivoice') loadVoices('omnivoice');
+    if (isRefEngine(tab)) { if (tab === 'omnivoice' || !(voices.omnivoice || []).length) loadVoices('omnivoice'); }
     else if ((tab === 'typecast' || tab === 'elevenlabs') && hasKey(tab) && !(voices[tab] || []).length) loadVoices(tab);
     if (tab === 'elevenlabs' && hasKey(tab) && !(voices.elevenlabs || []).some((v) => langOf(v) === '한국어')) { setElSrc('library'); if (!libVoices) loadLibrary(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -151,7 +153,7 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
 
   async function loadVoices(id) {
     setBusy('voices'); setMsg('');
-    if (id === 'omnivoice') {
+    if (isRefEngine(id)) {
       const r = await api.ttsOmniVoices();
       setBusy('');
       if (r && r.used) setOmniUsed(r.used);
@@ -179,22 +181,22 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
     if (target) {
       const d = drafts[TGT];
       if (!dirty[TGT]) { onClose(); return; }
-      if (d.id !== 'omnivoice' && !hasKey(d.id)) { setMsg(`⚠ ${data.engines.find((x) => x.id === d.id).label} 의 API 키를 넣어야 이 목소리로 만들 수 있습니다`); return; }
-      if (d.id !== 'omnivoice' && !String((d.cfg[d.id] || {}).voice || '').trim()) { setMsg('⚠ 목소리 카드를 하나 고르세요'); return; }
-      if (d.id === 'omnivoice' && !/^srv:./.test(String(d.ref || ''))) { setMsg('⚠ OmniVoice 서버 목소리 카드를 하나 고르세요'); return; }
+      if (!isRefEngine(d.id) && !hasKey(d.id)) { setMsg(`⚠ ${data.engines.find((x) => x.id === d.id).label} 의 API 키를 넣어야 이 목소리로 만들 수 있습니다`); return; }
+      if (!isRefEngine(d.id) && !String((d.cfg[d.id] || {}).voice || '').trim()) { setMsg('⚠ 목소리 카드를 하나 고르세요'); return; }
+      if (isRefEngine(d.id) && !/^srv:./.test(String(d.ref || ''))) { setMsg('⚠ 목소리 카드를 하나 고르세요'); return; }
       const e = data.engines.find((x) => x.id === d.id);
       const cc = d.cfg[d.id] || {};
-      const ve = d.id === 'omnivoice' ? { id: 'omnivoice' } : { id: d.id, ...cc, model: cc.model && e.models.some((m) => m.id === cc.model) ? cc.model : e.models[0].id };
-      const vid = d.id === 'omnivoice' ? d.ref : ve.voice;
-      const vv = (voices[d.id] || []).find((x) => x.id === vid);
+      const ve = isRefEngine(d.id) ? { id: d.id } : { id: d.id, ...cc, model: cc.model && e.models.some((m) => m.id === cc.model) ? cc.model : e.models[0].id };
+      const vid = isRefEngine(d.id) ? d.ref : ve.voice;
+      const vv = (voices[isRefEngine(d.id) ? 'omnivoice' : d.id] || []).find((x) => x.id === vid);
       const label = vv ? String(vv.name || '').split(' - ')[0] : String(vid || '').replace(/^srv:/, '');
       setBusy('apply');
-      const ok = await onApply({ voiceEngine: ve, ref: d.id === 'omnivoice' ? d.ref : '', label });
+      const ok = await onApply({ voiceEngine: ve, ref: isRefEngine(d.id) ? d.ref : '', label });
       setBusy('');
       if (ok !== false) onClose();
       return;
     }
-    const bad = Object.entries(drafts).find(([n, d]) => dirty[n] && d.id !== 'omnivoice' && (!hasKey(d.id) || !String((d.cfg[d.id] || {}).voice || '').trim()));
+    const bad = Object.entries(drafts).find(([n, d]) => dirty[n] && !isRefEngine(d.id) && (!hasKey(d.id) || !String((d.cfg[d.id] || {}).voice || '').trim()));
     if (bad) {
       const e = data.engines.find((x) => x.id === bad[1].id);
       setChan(bad[0]); setTab(bad[1].id);
@@ -204,7 +206,7 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
     const channels = Object.entries(drafts).filter(([n]) => dirty[n]).map(([name, d]) => {
       const e = data.engines.find((x) => x.id === d.id);
       const cc = d.cfg[d.id] || {};
-      const ve = d.id === 'omnivoice' ? { id: 'omnivoice' } : { id: d.id, ...cc, model: cc.model && e.models.some((m) => m.id === cc.model) ? cc.model : e.models[0].id };
+      const ve = isRefEngine(d.id) ? { id: d.id } : { id: d.id, ...cc, model: cc.model && e.models.some((m) => m.id === cc.model) ? cc.model : e.models[0].id };
       return { name, voiceEngine: ve, ref: d.ref };
     });
     const r = await api.ttsEnginesSave({ region, krw, cardFee, keys, channels });
@@ -220,7 +222,9 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
     setPlaying('');
     setBusy('play:' + v.id); setMsg('');
     try {
-      let src = force ? '' : (v.preview || '');
+      // 🎙 VoxCPM2 는 참조음성 파일을 그대로 들려주지 않는다 — 이 엔진으로 읽은 소리여야 「미리듣기」다(한 번 만들면 저장)
+      if (tab === 'voxcpm' && (force || !hasSample(v))) setMsg('⏳ VoxCPM2 로 샘플을 만듭니다 — 준비에 1~2분(이 PC 에서 처음이면 6분쯤) 걸립니다. 진행은 로그에 나옵니다');
+      let src = (force || tab === 'voxcpm') ? '' : (v.preview || '');
       if (!src && !force && tab === 'omnivoice') { try { src = (await api.readAudio(v.id)) || ''; } catch {} }
       if (!src) {
         if (!(await saveKeysIfAny())) { setBusy(''); return; }
@@ -229,6 +233,7 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
         if (!r || !r.ok) { setMsg('❌ ' + ((r && r.error) || '샘플 실패')); setBusy(''); return; }
         if (!r.cached) {
           setSamples((s) => ({ ...s, [tab]: { ...(s[tab] || {}), [[model, v.id, st].join('|')]: { sec: r.sec } } }));
+          if (tab === 'voxcpm') setMsg('🔈 샘플을 만들어 저장했습니다 — 다음부터는 바로 들립니다');
           if (r.usd) setMsg(`🔈 샘플을 만들어 저장했습니다(약 ${wonTxt(r.usd, krw)}) — 다음부터는 무료로 들립니다`);
         }
         src = media(r.path, String(r.sec));
@@ -240,7 +245,7 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
     } catch (e) { setMsg('❌ 재생 실패: ' + e.message); setBusy(''); }
   }
   const sampleKeyOf = (v) => [model, v.id, tab === 'typecast' ? (c.emotion || '') : (c.style || '')].join('|');
-  const hasSample = (v) => !!v.preview || !!(samples[tab] || {})[sampleKeyOf(v)];
+  const hasSample = (v) => (tab !== 'voxcpm' && !!v.preview) || !!(samples[tab] || {})[sampleKeyOf(v)];
 
   // 📦 보이는 목소리 샘플 한꺼번에 만들기(이미 있는 것은 건너뜀 · 중간에 멈춤 가능)
   async function makeAllSamples(list) {
@@ -265,15 +270,15 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
 
   // 🙂 얼굴
   async function facePick(v) {
-    const r = await api.ttsFacePick({ engine: tab, voice: v.id });
-    if (r && r.ok) setFaces((f) => ({ ...f, [tab]: { ...(f[tab] || {}), [v.id]: { path: r.path, v: r.v } } }));
+    const r = await api.ttsFacePick({ engine: vt, voice: v.id });
+    if (r && r.ok) setFaces((f) => ({ ...f, [vt]: { ...(f[vt] || {}), [v.id]: { path: r.path, v: r.v } } }));
     else if (r && r.error) setMsg('❌ ' + r.error);
   }
   async function faceAi(v) {
     setBusy('face:' + v.id); setMsg(`🎨 「${v.name}」 얼굴 그리는 중… (🖥 로컬 ComfyUI · 무료 — 모델을 올리느라 첫 장은 1분쯤 걸릴 수 있습니다)`);
-    const r = await api.ttsFaceAi({ engine: tab, voice: v.id, name: v.name, gender: v.gender, desc: v.desc, lang: v.lang, hint: '' });
+    const r = await api.ttsFaceAi({ engine: vt, voice: v.id, name: v.name, gender: v.gender, desc: v.desc, lang: v.lang, hint: '' });
     setBusy('');
-    if (r && r.ok) { setFaces((f) => ({ ...f, [tab]: { ...(f[tab] || {}), [v.id]: { path: r.path, v: r.v } } })); setMsg(`🎨 「${v.name}」 얼굴을 넣었습니다`); }
+    if (r && r.ok) { setFaces((f) => ({ ...f, [vt]: { ...(f[vt] || {}), [v.id]: { path: r.path, v: r.v } } })); setMsg(`🎨 「${v.name}」 얼굴을 넣었습니다`); }
     else setMsg('❌ ' + ((r && r.error) || '그리기 실패'));
   }
   // 🏷 채널 로고 — 채널편집 🏷 로고와 같은 칸(영상에 얹기는 채널편집에서 켠다)
@@ -309,7 +314,7 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
   }
   // 🎨 보이는 목소리 얼굴 한꺼번에 그리기(얼굴 없는 것만 · 🖥 로컬 ComfyUI · 무료 · 멈춤 가능)
   async function drawAllFaces(list) {
-    const todo = list.filter((v) => !(faces[tab] || {})[v.id]);
+    const todo = list.filter((v) => !(faces[vt] || {})[v.id]);
     if (!todo.length) { setMsg('보이는 목소리는 얼굴이 모두 있습니다(다시 그리려면 카드의 🎨)'); return; }
     const ok = await (confirm || window.confirm)(`보이는 목소리 ${todo.length}개의 얼굴을 🖥 로컬 ComfyUI 로 그립니다(무료).\n한 장에 20초 안팎 — 모두 약 ${Math.ceil(todo.length * 22 / 60)}분 걸립니다. 계속할까요?`);
     if (!ok) return;
@@ -318,8 +323,8 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
     for (const v of todo) {
       if (stopRef.current) break;
       setBusy('facebatch'); setMsg(`🎨 얼굴 ${n + fail + 1}/${todo.length} — 「${v.name}」 그리는 중… (⏹ 로 멈춤)`);
-      const r = await api.ttsFaceAi({ engine: tab, voice: v.id, name: v.name, gender: v.gender, desc: v.desc, lang: v.lang, hint: '' });
-      if (r && r.ok) { n++; setFaces((f) => ({ ...f, [tab]: { ...(f[tab] || {}), [v.id]: { path: r.path, v: r.v } } })); }
+      const r = await api.ttsFaceAi({ engine: vt, voice: v.id, name: v.name, gender: v.gender, desc: v.desc, lang: v.lang, hint: '' });
+      if (r && r.ok) { n++; setFaces((f) => ({ ...f, [vt]: { ...(f[vt] || {}), [v.id]: { path: r.path, v: r.v } } })); }
       else { fail++; if (fail >= 3) { setBusy(''); setMsg('❌ 연속 실패 — 멈춥니다: ' + ((r && r.error) || '')); return; } }
     }
     setBusy(''); setMsg(`🎨 얼굴 ${n}개를 그렸습니다${fail ? ` · 실패 ${fail}` : ''}${stopRef.current ? ' (멈춤)' : ''} — 마음에 안 들면 카드의 🎨 로 다시`);
@@ -353,12 +358,12 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
     setMsg(`🗑 「${v.name}」을(를) 지웠습니다(서버 휴지통)`);
   }
   async function faceClear(v) {
-    await api.ttsFaceClear({ engine: tab, voice: v.id });
-    setFaces((f) => { const m = { ...(f[tab] || {}) }; delete m[v.id]; return { ...f, [tab]: m }; });
+    await api.ttsFaceClear({ engine: vt, voice: v.id });
+    setFaces((f) => { const m = { ...(f[vt] || {}) }; delete m[v.id]; return { ...f, [vt]: m }; });
   }
 
   const isLib = tab === 'elevenlabs' && elSrc === 'library';
-  const list = isLib ? (libVoices || []) : (voices[tab] || []);
+  const list = isLib ? (libVoices || []) : (voices[vt] || []);
   const langs = useMemo(() => [...new Set(list.map(langOf).filter((x) => x && x !== '다국어'))].sort((a, b) => (a === '한국어' ? -1 : b === '한국어' ? 1 : a.localeCompare(b, 'ko'))), [list]);
   const lang = fl[tab] != null ? fl[tab] : (langs.includes('한국어') ? '한국어' : '');   // 🇰🇷 기본 = 한국어(모든 탭)
   // 🇰🇷 카드 글 한국어로 — 이름 뒤 소개(「Victor - Engaged…」의 「Engaged…」)·설명은 번역(main 저장), 언어 줄은 낱말 사전.
@@ -406,11 +411,11 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
     }).catch(() => { trBusyRef.current = false; });
   }, [shown, tr]);
   // 이 목소리를 쓰는 채널(지금 고친 값 기준) — 채널끼리 목소리가 겹치는지 보이게
-  const usersOf = (v) => Object.entries(drafts).filter(([n]) => n !== TGT).filter(([, d]) => d.id === tab && (tab === 'omnivoice' ? d.ref === v.id : ((d.cfg[tab] || {}).voice || '') === v.id)).map(([n]) => n);
+  const usersOf = (v) => Object.entries(drafts).filter(([n]) => n !== TGT).filter(([, d]) => d.id === tab && (isRefEngine(tab) ? d.ref === v.id : ((d.cfg[tab] || {}).voice || '') === v.id)).map(([n]) => n);
 
   if (!data) return (<div className="modal-bg show" data-testid="tts-engine-dlg"><div className="modal-card" style={{ width: 300 }}>불러오는 중…</div></div>);
 
-  const selVoice = tab === 'omnivoice' ? list.find((v) => v.id === dr.ref) : list.find((v) => v.id === c.voice);
+  const selVoice = isRefEngine(tab) ? list.find((v) => v.id === dr.ref) : list.find((v) => v.id === c.voice);
   const maiStyles = tab === 'mai' && selVoice ? ['', ...selVoice.styles] : null;
   const unit = eng.unit && eng.unit[model];
   const perScript = estUsd(tab, unit, scriptChars, data.koCps);
@@ -420,10 +425,10 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
   // 채널 목록 한 줄 = 그 채널 목소리의 얼굴·이름
   const chanVoice = (name) => {
     const d = drafts[name] || {}; const id = d.id || 'omnivoice';
-    const vid = id === 'omnivoice' ? d.ref : ((d.cfg || {})[id] || {}).voice;
-    const vv = (voices[id] || []).find((x) => x.id === vid);
+    const vid = isRefEngine(id) ? d.ref : ((d.cfg || {})[id] || {}).voice;
+    const vv = (voices[isRefEngine(id) ? 'omnivoice' : id] || []).find((x) => x.id === vid);
     const e = data.engines.find((x) => x.id === id);
-    return { id, vid, name: vv ? vv.name : (id === 'omnivoice' ? String(vid || '').replace(/^srv:/, '').replace(/^.*[\\/]/, '').replace(/\.[a-z0-9]+$/i, '') || '참조음성 없음' : vid || '목소리 없음'), logo: chLogos[name] || null, gender: vv && vv.gender, eng: e ? e.label.replace(/ TTS$/, '').replace('Microsoft ', '').replace('Google ', '') : id };
+    return { id, vid, name: vv ? vv.name : (isRefEngine(id) ? String(vid || '').replace(/^srv:/, '').replace(/^.*[\\/]/, '').replace(/\.[a-z0-9]+$/i, '') || '참조음성 없음' : vid || '목소리 없음'), logo: chLogos[name] || null, gender: vv && vv.gender, eng: e ? e.label.replace(/ TTS$/, '').replace('Microsoft ', '').replace('Google ', '') : id };
   };
 
   const isOnTab = dr.id === tab;
@@ -477,9 +482,9 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
                 const cur = !vdTab && tab === e.id; const used = dr.id === e.id;
                 return (
                   <button key={e.id} role="tab" data-testid={'tts-tab-' + e.id} className={cur ? '' : 'ghost'} onClick={() => { leaveVd(); setTab(e.id); setMsg(''); setQ(''); setFg(''); setMoreOpen(false); setKeyEdit(false); }}
-                    title={e.paid ? (hasKey(e.id) ? 'API 키 있음' : 'API 키 없음') : '내 GPU 서버 · 무료'}
+                    title={e.paid ? (hasKey(e.id) ? 'API 키 있음' : 'API 키 없음') : (e.unavailable || (e.id === 'voxcpm' ? '이 PC 그래픽카드 · 무료' : '내 GPU 서버 · 무료'))}
                     style={{ borderRadius: '8px 8px 0 0', padding: '7px 13px', marginBottom: -1, borderBottom: cur ? '2px solid ' + BLUE : '1px solid transparent', fontWeight: cur ? 700 : 500 }}>
-                    {used ? '✅ ' : ''}{e.label.replace(/ TTS$/, '').replace(/^(Microsoft|Google) /, '')}{e.paid ? <span style={{ marginLeft: 5, fontSize: 10, opacity: 0.8 }}>{hasKey(e.id) ? '🔑' : '·'}</span> : null}
+                    {used ? '✅ ' : ''}{e.label.replace(/ TTS$/, '').replace(/^(Microsoft|Google) /, '')}{e.paid ? <span style={{ marginLeft: 5, fontSize: 10, opacity: 0.8 }}>{hasKey(e.id) ? '🔑' : '·'}</span> : e.unavailable ? <span style={{ marginLeft: 5, fontSize: 10, opacity: 0.8 }}>🚫</span> : null}
                   </button>
                 );
               })}
@@ -512,6 +517,7 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
               </div>
               {/* 🎉 기간 한정 할인 띠(v0.6.84 · 로이 「이벤트 기간을 눈에 잘 띄게」) — 날짜·단가는 main tts-engines.PROMOS 한 곳 */}
               {(eng.promos || []).map((p) => <PromoBanner key={p.id} p={p} krw={krw} unit={eng.unit} />)}
+              {eng.unavailable ? <div data-testid="tts-unavailable" style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--line)', fontWeight: 600 }}>🚫 {eng.unavailable}</div> : null}
               {/* ② 말투·감정(있는 엔진만) */}
               {(maiStyles || eng.hasStyle || eng.emotions || tab === 'elevenlabs') && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center' }}>
@@ -529,9 +535,9 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
 
               {/* ③ 요금 한 줄(자세한 것은 마우스) */}
               <div data-testid="tts-price" style={{ fontSize: 12 }}
-                title={tab === 'omnivoice' ? '' : [`샘플 1개 ≈ ${wonTxt(sampleUsd, krw)}`, unit && unit.kind === 'sec' ? '음성 길이로 추정(한국어 초당 약 7자)' : '글자 수 기준', unit && unit.free, unit && unit.note, `1달러 ≈ ${Math.round(krw).toLocaleString()}원`].filter(Boolean).join('\n')}>
-                {tab === 'omnivoice'
-                  ? <>💰 <b>무료</b> <span className="meta">(내 GPU 서버)</span></>
+                title={isRefEngine(tab) ? '' : [`샘플 1개 ≈ ${wonTxt(sampleUsd, krw)}`, unit && unit.kind === 'sec' ? '음성 길이로 추정(한국어 초당 약 7자)' : '글자 수 기준', unit && unit.free, unit && unit.note, `1달러 ≈ ${Math.round(krw).toLocaleString()}원`].filter(Boolean).join('\n')}>
+                {isRefEngine(tab)
+                  ? <>💰 <b>무료</b> <span className="meta">{tab === 'voxcpm' ? '(이 PC 그래픽카드 · 목소리는 OmniVoice 와 같은 참조음성)' : '(내 GPU 서버)'}</span></>
                   : <>💰 1만 자 ≈ <b>{wonTxt(per10k, krw)}</b>{scriptChars > 0 && <> · 지금 대본 {scriptChars.toLocaleString()}자 ≈ <b>{wonTxt(perScript, krw)}</b></>}{unit && unit.free ? <span className="meta"> · {unit.free}</span> : null}</>}
               </div>
 
@@ -569,8 +575,8 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
                   <div className="tts-more" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 5, background: 'var(--bg, var(--bg-ffffff,#fff))', border: '1px solid var(--line)', borderRadius: 8, padding: 6, boxShadow: '0 6px 18px rgba(0,0,0,0.12)', minWidth: 210 }} onClick={() => setMoreOpen(false)}>
                     {tab === 'omnivoice' && shown.length > 0 && <button className="ghost" data-testid="tts-tag-many" disabled={!!busy} title="지금 보이는 목소리 전부에 같은 언어·성별·연령대를 한 번에 지정합니다(예: 「미표시」로 거른 뒤 전부 여성·청년) — 비워 둔 칸은 건드리지 않습니다" onClick={() => { setMoreOpen(false); setTagEdit({ names: shown.map((x) => x.name), title: `보이는 ${shown.length}개`, gender: '', age: '', lang: '', kw: '', many: true }); }}>🏷 보이는 {shown.length}개 한꺼번에 분류</button>}
                     {shown.length > 0 && !isLib && <button className="ghost" data-testid="tts-face-all" disabled={!!busy} title="보이는 목소리 중 얼굴이 없는 것을 🖥 로컬 ComfyUI 로(무료)" onClick={() => drawAllFaces(shown)}>🎨 얼굴 모두 그리기</button>}
-                    {tab !== 'omnivoice' && shown.length > 0 && <button className="ghost" disabled={!!busy || (eng.paid && !hasKey(tab))} title="보이는 목소리 중 샘플이 없는 것을 한 번에(요금 확인 후)" onClick={() => makeAllSamples(shown)}>📦 샘플 모두 만들기</button>}
-                    {(eng.listVoices || tab === 'omnivoice') && <button className="ghost" disabled={!!busy || (eng.paid && !hasKey(tab))} onClick={() => (isLib ? loadLibrary() : loadVoices(tab))}
+                    {!isRefEngine(tab) && shown.length > 0 && <button className="ghost" disabled={!!busy || (eng.paid && !hasKey(tab))} title="보이는 목소리 중 샘플이 없는 것을 한 번에(요금 확인 후)" onClick={() => makeAllSamples(shown)}>📦 샘플 모두 만들기</button>}
+                    {(eng.listVoices || isRefEngine(tab)) && <button className="ghost" disabled={!!busy || (eng.paid && !hasKey(tab))} onClick={() => (isLib ? loadLibrary() : loadVoices(tab))}
                       title={tab === 'gemini' ? 'Google 확장 라이브러리(한국어 목소리 · 3.8 모델용)를 받습니다' : '목록을 다시 받습니다'}>{tab === 'gemini' && !isLib ? '⬇ 확장 라이브러리 받기' : '↻ 목록 다시 받기'}</button>}
                   </div>
                 )}
@@ -578,14 +584,14 @@ export default function TtsEngineDialog({ initialChannel, scriptChars, onClose, 
 
               {/* ⑤ 목소리 카드 — 이 칸만 스크롤 · 🔑 gridAutoRows max-content: 높이가 정해진 스크롤 격자에서 auto 행은 카드 최소 높이(92)까지만 커져 🔈 줄이 잘렸다(v0.6.84) */}
               <div data-testid="tts-voice-grid" style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gridAutoRows: 'max-content', gap: 8, alignContent: 'start', paddingRight: 4 }}>
-                {shown.map((v0) => { const v = koView(v0); const users = tab === 'omnivoice' ? [...new Set([...usersOf(v), ...(omniUsed[v.name] || []).filter((n) => !drafts[n] || drafts[n].ref === v.id)])] : usersOf(v); return (
-                  <VoiceCard key={v.id} v={v} onDelete={tab === 'omnivoice' ? () => omniDelete(v0, users) : null} onTag={tab === 'omnivoice' ? () => setTagEdit({ names: [v0.name], title: v0.name, gender: v0.tags && v0.tags.gender || '', age: v0.tags && v0.tags.age || '', lang: v0.tags && v0.tags.lang || '', kw: ((v0.tags && v0.tags.kw) || []).join(', '), many: false }) : null} sel={isSel(v)} playingNow={playing === v.id} face={(faces[tab] || {})[v.id] || (v.image ? { path: v.image } : null)} busy={busy}
-                    sampled={hasSample(v)} sampleCost={tab === 'omnivoice' ? 0 : sampleUsd} krw={krw}
+                {(eng.unavailable ? [] : shown).map((v0) => { const v = koView(v0); const users = tab === 'omnivoice' ? [...new Set([...usersOf(v), ...(omniUsed[v.name] || []).filter((n) => !drafts[n] || drafts[n].ref === v.id)])] : usersOf(v); return (
+                  <VoiceCard key={v.id} v={v} onDelete={tab === 'omnivoice' ? () => omniDelete(v0, users) : null} onTag={tab === 'omnivoice' ? () => setTagEdit({ names: [v0.name], title: v0.name, gender: v0.tags && v0.tags.gender || '', age: v0.tags && v0.tags.age || '', lang: v0.tags && v0.tags.lang || '', kw: ((v0.tags && v0.tags.kw) || []).join(', '), many: false }) : null} sel={isSel(v)} playingNow={playing === v.id} face={(faces[vt] || {})[v.id] || (v.image ? { path: v.image } : null)} busy={busy}
+                    sampled={hasSample(v)} sampleCost={isRefEngine(tab) ? 0 : sampleUsd} krw={krw}
                     users={users}
                     onPick={() => (isLib ? addFromLibrary(v0) : pickVoice(v0))} onPlay={(force) => preview(v0, force)}
                     onFacePick={() => facePick(v0)} onFaceAi={() => faceAi(v0)} onFaceClear={() => faceClear(v0)} />
                 ); })}
-                {!list.length && (
+                {!list.length && !eng.unavailable && (
                   <div className="meta" style={{ gridColumn: '1 / -1', padding: 20, textAlign: 'center' }}>
                     {busy === 'voices' ? '⏳ 목소리 목록을 불러오는 중…'
                       : eng.paid && !hasKey(tab) ? '🔑 ⚙ 설정 → 🔑 API 키 에서 키를 넣으면 이 계정에서 쓸 수 있는 목소리를 모두 불러옵니다.'

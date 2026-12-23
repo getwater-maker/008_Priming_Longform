@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { isRefEngine } from './lib/ref-engines.js';
 import { sameGeo, frameGuard } from '../../core/rail-geo.js';
 import Upsell from './Upsell.jsx';
 import ThumbEditor from './ThumbEditor.jsx';
@@ -3119,14 +3120,14 @@ export default function App() {
       if (!ch) { const k0 = r && r.fx && r.fx.rate ? r.fx.rate * (1 + (Number(r.cardFee) || 0) / 100) : ((r && r.krw) || 1400); setTtsEngActive({ id: 'omnivoice', label: 'OmniVoice', prices, krw: k0, koCps: (r && r.koCps) || 7, chVe: { id: 'omnivoice' }, chSpk: [] }); return r; }
       const id = (ch.voiceEngine && ch.voiceEngine.id) || 'omnivoice';
       const e = (r.engines || []).find((x) => x.id === id) || {};
-      const vid = id === 'omnivoice' ? ch.ref : ch.voiceEngine.voice;
+      const vid = isRefEngine(id) ? ch.ref : ch.voiceEngine.voice;
       const vv = (e.voices || []).find((x) => x.id === vid);
       const vname = vv ? vv.name : String(vid || '').replace(/^srv:/, '').replace(/^.*[\\/]/, '');
       // 💰 예상 비용용 — 이 채널 엔진·모델의 단가(main 단가표) + 환율(시장 × 카드 수수료 · 없으면 지난 값)
-      const model = id === 'omnivoice' ? '' : (ch.voiceEngine.model || ((e.models || [])[0] || {}).id);
+      const model = isRefEngine(id) ? '' : (ch.voiceEngine.model || ((e.models || [])[0] || {}).id);
       const krw = r.fx && r.fx.rate ? r.fx.rate * (1 + (Number(r.cardFee) || 0) / 100) : (r.krw || 1400);
       setTtsEngActive({ id, label: `${String(e.label || id).replace(/ TTS$/, '').replace(/^(Microsoft|Google) /, '')}${vname ? ' · ' + vname : ''}`, face: (e.faces || {})[vid] || null, gender: vv && vv.gender, vname,
-        model, unit: id === 'omnivoice' ? null : ((e.unit || {})[model] || null), krw, koCps: r.koCps || 7,
+        model, unit: isRefEngine(id) ? null : ((e.unit || {})[model] || null), krw, koCps: r.koCps || 7,
         // 💰 문장마다 실제 목소리로 셈(v0.6.84) — 엔진별 단가표 · 채널 목소리 · 채널에 목소리를 연결한 화자
         prices,
         chVe: ch.voiceEngine || { id: 'omnivoice' }, chSpk: ch.spk || [] });
@@ -3201,7 +3202,7 @@ export default function App() {
     try {
       const r = await api.ttsEnginesGet(); const c = r && (r.channels || []).find((x) => x.name === name); if (!c) { setChVoiceInfo(null); return; }
       const id = (c.voiceEngine && c.voiceEngine.id) || 'omnivoice'; const e = (r.engines || []).find((x) => x.id === id) || {};
-      const vid = id === 'omnivoice' ? c.ref : c.voiceEngine.voice; const vv = (e.voices || []).find((x) => x.id === vid);
+      const vid = isRefEngine(id) ? c.ref : c.voiceEngine.voice; const vv = (e.voices || []).find((x) => x.id === vid);
       setChVoiceInfo({ name, id, engLabel: String(e.label || id).replace(/ TTS$/, '').replace(/^(Microsoft|Google) /, ''), vname: vv ? vv.name : String(vid || '').replace(/^srv:/, ''), face: (e.faces || {})[vid] || null, gender: vv && vv.gender });
     } catch { setChVoiceInfo(null); }
   }
@@ -3228,11 +3229,11 @@ export default function App() {
     const effVe = (pr, se) => {
       if (se.speaker && pr.spkVoices && pr.spkVoices[se.speaker]) return pr.spkVoices[se.speaker].voiceEngine || { id: 'omnivoice' };
       const base = (pr.ttsVoice && pr.ttsVoice.voiceEngine) || a.chVe || { id: a.id || 'omnivoice' };
-      if (se.speaker && (a.chSpk || []).includes(se.speaker) && (base.id || 'omnivoice') === 'omnivoice') return { id: 'omnivoice' };
+      if (se.speaker && (a.chSpk || []).includes(se.speaker) && isRefEngine(base.id)) return { id: base.id || 'omnivoice' };
       return base;
     };
     const usdOf = (ve, n) => {
-      const id = (ve && ve.id) || 'omnivoice'; if (id === 'omnivoice') return 0;
+      const id = (ve && ve.id) || 'omnivoice'; if (isRefEngine(id)) return 0;
       const e = P[id]; const u = e && (e.unit[ve.model] || e.unit[e.first]); if (!u) return null;
       return u.kind === 'char' ? n * u.usd : (n / (a.koCps || 7)) * u.usd;
     };
@@ -3244,16 +3245,16 @@ export default function App() {
       if (u == null) unknown = true; else usdAll += u;
       if (!se.audio) {
         need++; chars += n; if (u != null) usd += u;
-        const k = ve.id === 'omnivoice' ? 'OmniVoice' : `${(P[ve.id] || {}).label || ve.id} · ${ve.voice || ''}`;
+        const k = isRefEngine(ve.id) ? (ve.id === 'voxcpm' ? 'VoxCPM2' : 'OmniVoice') : `${(P[ve.id] || {}).label || ve.id} · ${ve.voice || ''}`;
         by.set(k, (by.get(k) || 0) + n);
       }
     }
     if (!total) return null;
     const krw = a.krw || 1400;
     const fmt = (w) => (w == null ? '요금 정보 없음' : w === 0 ? '무료' : w < 10 ? `${w.toFixed(1)}원` : `${Math.round(w).toLocaleString()}원`);
-    const paid = [...by.keys()].some((k) => k !== 'OmniVoice');
+    const paid = [...by.keys()].some((k) => k !== 'OmniVoice' && k !== 'VoxCPM2');
     const note = (by.size ? '목소리별 남은 글자: ' + [...by.entries()].map(([k, n]) => `${k} ${n.toLocaleString()}자`).join(' · ') + '\n' : '')
-      + (paid ? `유료 목소리는 ${'글자 수 또는 음성 길이(한국어 초당 약 7자)로 추정'} · 1달러 ≈ ${Math.round(krw).toLocaleString()}원(카드 수수료 포함) · 실제 청구와 다를 수 있음` : 'OmniVoice = 내 GPU 서버(무료)')
+      + (paid ? `유료 목소리는 ${'글자 수 또는 음성 길이(한국어 초당 약 7자)로 추정'} · 1달러 ≈ ${Math.round(krw).toLocaleString()}원(카드 수수료 포함) · 실제 청구와 다를 수 있음` : 'OmniVoice = 내 GPU 서버(무료) · VoxCPM2 = 이 PC 그래픽카드(무료)')
       + (unknown ? '\n⚠ 단가를 모르는 목소리가 있어 그 문장은 빼고 셌습니다' : '');
     return { total, need, chars, allChars, txt: fmt(usd * krw), allTxt: fmt(usdAll * krw), note };
   }, [dto, ttsEngActive]);
@@ -8302,7 +8303,7 @@ export default function App() {
               {chTab === 'basic' && (() => {
                 const vi = chVoiceInfo && chVoiceInfo.name === ch.name ? chVoiceInfo : null;
                 const engId = (vi && vi.id) || 'omnivoice';
-                const isOmni = engId === 'omnivoice';
+                const isOmni = isRefEngine(engId);   // 참조음성·화자 목소리 칸을 쓰는 엔진(OmniVoice · VoxCPM2)
                 return (<div className="basicvoice">
                 <div className="eqgrid" style={{ '--n': 4 }}>
                   <div className="col"><div className="crow stack"><span className="l">채널 이름</span>
@@ -8338,7 +8339,7 @@ export default function App() {
                     <Face face={vi && vi.face} name={(vi && vi.vname) || refLabel(ch.voiceCloneRefAudio) || '?'} gender={vi && vi.gender} size={40} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 700 }}>{vi ? vi.engLabel : 'OmniVoice'} · {isOmni ? (refLabel(ch.voiceCloneRefAudio) || '참조음성 없음') : ((vi && vi.vname) || '목소리 없음')}</div>
-                      <div className="meta" style={{ fontSize: 11 }}>{isOmni ? '내 GPU 서버 · 무료 · 이 참조음성(목소리)으로 읽습니다' : '유료 API — 목소리·모델·말투는 「🔊 음성 설정」에서 · 참조음성·Clone 강도·화자 목소리는 쓰지 않습니다'}</div>
+                      <div className="meta" style={{ fontSize: 11 }}>{engId === 'voxcpm' ? '이 PC 그래픽카드 · 무료 · 이 참조음성(목소리)으로 읽습니다' : isOmni ? '내 GPU 서버 · 무료 · 이 참조음성(목소리)으로 읽습니다' : '유료 API — 목소리·모델·말투는 「🔊 음성 설정」에서 · 참조음성·Clone 강도·화자 목소리는 쓰지 않습니다'}</div>
                     </div>
                     <button className="ghost" data-testid="ch-voice-open" style={{ flex: '0 0 auto' }} title="엔진(OmniVoice·Gemini·MAI·타입캐스트·ElevenLabs)과 목소리를 카드로 고릅니다" onClick={() => openTtsEngines(ch.name)}>🔊 음성 설정에서 바꾸기</button>
                   </div>
@@ -8349,7 +8350,7 @@ export default function App() {
                     <input className="nbox" type="number" value={ch.seed} onChange={(e) => setCh({ ...ch, seed: e.target.value })} /></div>
                     <Hint>같은 시드 = 편마다 같은 톤. OmniVoice·ElevenLabs 가 씁니다.</Hint></div>
                   <div className="col" data-testid="ch-omni-settings"><div className="crow stack"><label className="l">Clone강도</label>
-                    <input className="nbox" type="number" step="0.1" disabled={!isOmni} value={ch.cfgValue} onChange={(e) => setCh({ ...ch, cfgValue: e.target.value })} /></div>
+                    <input className="nbox" type="number" step="0.1" disabled={!isOmni || engId === 'voxcpm'} value={ch.cfgValue} onChange={(e) => setCh({ ...ch, cfgValue: e.target.value })} /></div>
                     <Hint>{isOmni ? '참조음성을 얼마나 따라 할지(기본 2). 목소리(참조음성)는 「🔊 음성 설정에서 바꾸기」에서 고릅니다 — 미리듣기·🎨 보이스디자인도 그 창에 있습니다.' : '🎙 OmniVoice 로 읽을 때만 씁니다(저장된 값은 그대로 남아 있습니다 — OmniVoice 로 돌아가면 다시 씁니다).'}</Hint></div>
                   <div className="col"><div className="crow stack"><span className="l">배속</span>
                     <input className="n" type="number" step="0.05" min="0.5" max="2" value={ch.speedLong} onChange={(e) => setCh({ ...ch, speedLong: e.target.value })} /></div>

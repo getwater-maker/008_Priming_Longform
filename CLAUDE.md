@@ -181,6 +181,7 @@
 - 🔴 TTS 는 직렬 큐 `enqueueTtsJob` · 빈 음성(헤더만)·무음 음성은 시드를 갈아 다시 만들고 게이트가 막는다 · 문장 사이 쉼은 음성 파일의 `apad`(⛔ vrew 에 빈 클립 금지) · 테스트의 정상 음성 픽스처는 소리가 든 WAV.
 - 🔊 **Gemini TTS 는 Google 키가 아니라 kie 키·크레딧으로**(v1.0.4 · 로이 2026-10-29 · `core/kie-api.speechToBuffer` 한 곳 · 모델은 3.8 Flash·Flash-Lite 둘뿐 · ⛔ Google API 로 되돌리거나 모델을 더하지 말 것 · provider id `'gemini'` 유지 · `test:tts`).
 - 😮‍💨 **문장 앞 들숨 = OmniVoice provider 의 `muteLeadBreath` 한 곳**(v0.9.20 · 길이 불변 · 정적 30ms 기준 · 캐시 키 `lb` 와 짝) — 상세 [TTS](docs/규칙/TTS.md).
+- 🎙 **VoxCPM2 = 고를 수 있는 음성 엔진(로이판 · 기본은 OmniVoice 그대로 · v1.0.97)** — 켜고 끄기는 `core/voxcpm-service` 한 곳 · 🔴 GPU 를 쓰는 새 작업은 시작 전에 `P.releaseVox('<이름>')` · ⛔ 걸음 수·cfg·정밀도를 낮추지 않는다 · 앞 침묵 자르기·받아쓰기 확인(`core/vox-verify`)은 이 엔진에만 · 참조음성으로 읽는 엔진 판정은 `tts-engines.usesRef`(화면 `isRefEngine`) — ⛔ `=== 'omnivoice'` 를 그 뜻으로 새로 쓰지 말 것 · 상세 [TTS](docs/규칙/TTS.md) · `test:voxcpm`.
 
 ### 이미지
 - 🧩 **kie.ai = 이미지·비디오 주력 방향(로이 2026-10-17 「장기적으로 kie 하나로」 · v0.9.66)** — 모델 표·가격은 `core/kie-models` 한 곳(엔진 값 `kie:<id>` · ⛔ id 를 바꾸지 말 것) · 요청은 `core/kie-api` 한 곳(오류도 HTTP 200 → 몸의 code · 402/401 = 멈춤) · 키 secret-store `kie` · ② 이미지·③ 비디오 목록은 헤더·채널 편집 모두 `EngineOptions` 하나(= AI 모델만 + 비디오 「없음」 · 옛 엔진은 저장값일 때만 「(옛 설정)」) · `test:kie`.

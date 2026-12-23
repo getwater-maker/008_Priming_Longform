@@ -10,4 +10,5 @@ module.exports = {
   KIE_BILLING_URL: 'https://kie.ai/billing', // 👑 관리자 kie 충전
   ACE_MUSIC_HOME: 'D:/AI_Models/ACE-Music-V1-Flash', // 🎵 이 PC 의 ACE Music V1 Flash(start.ps1) — 음악 탭 [엔진 켜기] 기본 폴더(v1.0.81)
   SAO_HOME: 'D:/AI_Models/Stable-Audio-Open',        // 🔊 이 PC 의 공용 효과음 엔진(Stable Audio Open · start.ps1 · 포트 23766) — 음악 탭 [효과음](v1.0.88)
+  VOXCPM_HOME: 'D:/TTS_Model/voxcpm2',               // 🎙 이 PC 의 VoxCPM2 실행 환경(env\Scripts) — 음성 엔진 「VoxCPM2」(v1.0.97 · core/voxcpm-service)
 };

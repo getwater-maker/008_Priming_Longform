@@ -208,6 +208,55 @@ function muteLeadBreath(buf) {
   return { buf: out, mutedSec: zeroEnd / d.sampleRate, levelDb: Math.round((peak - m.speechDb) * 10) / 10 };
 }
 
+/**
+ * 🎙 VoxCPM2 전용 — 문장 앞 침묵을 keepSec 만 남기고 자르고, 안쪽 가장 긴 침묵을 잰다(v1.0.97).
+ *   VoxCPM2 는 문장마다 앞에 0.6~0.9초 침묵을 붙인다(OmniVoice 는 0.2초) → 그대로 두면 문장 사이가 늘어진다.
+ *   첫 소리 = 20ms 프레임 RMS 가 가장 큰 프레임의 2% 를 넘는 첫 자리(첫 자음까지 들어간다 — 359문장 이어 붙이기 시험과 같은 규칙).
+ *   자르고 남은 앞뒤 끝은 10ms 로 여닫는다(딱 소리 방지).
+ *   ⚠ 「들숨은 자르지 않고 눕힌다 · 길이 불변」 은 OmniVoice 규칙이다 — 여기는 **길이를 재기 전에**(provider 안에서) 자르므로 타임라인과 어긋나지 않는다.
+ *   @returns {{buf, cutSec, gapSec}|null} 16bit 모노 WAV 가 아니거나 소리가 없으면 null
+ */
+const VOX_LEAD_KEEP_SEC = 0.2;
+function trimLeadSilence(buf, keepSec = VOX_LEAD_KEEP_SEC) {
+  const d = _findData(buf);
+  if (!d || d.bits !== 16 || d.channels !== 1) return null;
+  const n = Math.floor((d.end - d.offset) / 2), N = Math.max(1, Math.round(d.sampleRate * 0.02)), nf = Math.floor(n / N);
+  const rms = new Array(nf); let top = 0;
+  for (let f = 0; f < nf; f++) {
+    let acc = 0;
+    for (let k = 0; k < N; k++) { const v = buf.readInt16LE(d.offset + (f * N + k) * 2); acc += v * v; }
+    rms[f] = Math.sqrt(acc / N); if (rms[f] > top) top = rms[f];
+  }
+  if (!(top > 30)) return null;                              // 사실상 무음 — 뒤의 무음 검사가 거른다
+  const th = top * 0.02;
+  let on = 0; while (on < nf && rms[on] <= th) on++;
+  let last = nf - 1; while (last > on && rms[last] <= th) last--;
+  let run = 0, gap = 0;
+  for (let f = on; f <= last; f++) { run = rms[f] <= th ? run + 1 : 0; if (run > gap) gap = run; }
+  const cut = Math.max(0, on * N - Math.round(d.sampleRate * keepSec));
+  const body = Buffer.from(buf.subarray(d.offset + cut * 2, d.offset + n * 2));
+  const m = body.length / 2, k = Math.min(Math.round(d.sampleRate * 0.01), Math.floor(m / 2));
+  for (let i = 0; i < k; i++) {
+    body.writeInt16LE(Math.round(body.readInt16LE(i * 2) * (i / k)), i * 2);
+    const j = m - 1 - i; body.writeInt16LE(Math.round(body.readInt16LE(j * 2) * (i / k)), j * 2);
+  }
+  return { buf: pcmToWav(body, d.sampleRate), cutSec: cut / d.sampleRate, gapSec: gap * N / d.sampleRate };
+}
+/** 16bit 모노 PCM → WAV */
+function pcmToWav(pcm, rate) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0, 'ascii'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8, 'ascii'); h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36, 'ascii'); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+/** 같은 형식(16bit 모노) WAV 여러 개를 한 WAV 로 */
+function joinWavs(list) {
+  const ds = list.map((b) => ({ b, d: _findData(b) }));
+  if (ds.some((x) => !x.d || x.d.bits !== 16 || x.d.channels !== 1 || x.d.sampleRate !== ds[0].d.sampleRate)) throw new Error('이어 붙일 수 없는 음성 형식입니다');
+  return pcmToWav(Buffer.concat(ds.map((x) => x.b.subarray(x.d.offset, x.d.end))), ds[0].d.sampleRate);
+}
+
 /** 채널(프리셋) 설정 → 정규화 목표. 꺼져 있으면 null. */
 function targetFromPreset(preset) {
   if (!preset) return null;
@@ -218,6 +267,6 @@ function targetFromPreset(preset) {
 }
 
 module.exports = {
-  measureSpeech, isSilentWav, gainForTarget, buildFilter, targetFromPreset, muteLeadBreath,
+  measureSpeech, isSilentWav, gainForTarget, buildFilter, targetFromPreset, muteLeadBreath, trimLeadSilence, joinWavs, pcmToWav, VOX_LEAD_KEEP_SEC,
   TARGET_DB_DEFAULT, MAX_GAIN_DB, MIN_GAIN_DB, PEAK_CEIL_DB,
 };

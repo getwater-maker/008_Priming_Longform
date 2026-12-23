@@ -28,6 +28,11 @@ const ENGINES = [
     note: '서버 공용 목소리 하나를 고르면 이 채널의 참조음성이 됩니다(⚙ 채널편집 🎙 의 참조음성과 같은 값). 시드·화자 목소리는 채널편집에서. 서버 주소는 ⚙ 설정 → 🖧 TTS 서버.',
   },
   {
+    // 🎙 v1.0.97 — 이 PC(메인 PC)에서만 도는 로컬 엔진. 목소리는 OmniVoice 와 같은 참조음성을 쓴다(같은 칸 voiceCloneRefAudio).
+    id: 'voxcpm', label: 'VoxCPM2', sub: '이 PC 그래픽카드 · 무료', paid: false, local: true,
+    note: '목소리는 OmniVoice 와 같은 참조음성을 씁니다. 처음 만들 때 준비에 1~3분(오래 안 썼으면 6분쯤) 걸리고, 다른 작업이 그래픽카드를 쓰면 비켜 줬다가 이어 갑니다. 만든 뒤 받아쓰기로 확인해 잘못 읽은 문장은 다시 만듭니다.',
+  },
+  {
     // 🧩 v1.0.4 — Google 키를 쓰지 않고 **생성 서비스(kie.ai) 키 + 크레딧**으로 읽는다(로이 2026-10-29). 모델은 3.8 둘뿐.
     id: 'gemini', label: 'Gemini TTS', sub: '크레딧 사용 · 생성 서비스 키', paid: true,
     keyId: 'kie', keyLabel: '생성 서비스 키', keyUrl: 'https://kie.ai/api-key',
@@ -77,6 +82,11 @@ const ENGINES = [
   },
 ];
 const ENGINE_IDS = ENGINES.map((e) => e.id);
+// 참조음성(srv:<이름>)으로 읽는 엔진 — 목소리 값의 꼴(채널 voiceCloneRefAudio · 대본·화자의 ref)이 같다
+const REF_ENGINES = ['omnivoice', 'voxcpm'];
+const usesRef = (id) => REF_ENGINES.includes(id);
+// 🎙 VoxCPM2 캐시 정체성 — 음질 설정(서버 고정)이나 앞 침묵 자르는 규칙을 바꾸면 뒤 숫자를 올린다(옛 음성이 되살아나지 않게)
+const VOX_SIG = 'voxcpm2|steps10|cfg2.0|lead0.2|v1';
 const byId = (id) => ENGINES.find((e) => e.id === id) || null;
 
 // ── 💲 요금 (USD · 공식 요금표 2026-10-05 확인 — 바뀌면 여기 한 곳만) ─────────────────────────
@@ -131,7 +141,7 @@ const DEFAULT_CARD_FEE = 1.3; // 💳 카드 해외결제 수수료 기본값(%)
 
 /** 글자 수(·초) → 예상 USD. 모르는 모델은 null. OmniVoice = 0 */
 function estimateUsd(engineId, model, chars, sec) {
-  if (engineId === 'omnivoice') return 0;
+  if (usesRef(engineId)) return 0;
   const p = unitFor(model); if (!p) return null;
   const n = Math.max(0, Number(chars) || 0);
   if (p.kind === 'char') return n * p.usd;
@@ -141,6 +151,7 @@ function estimateUsd(engineId, model, chars, sec) {
 /** 요금 한 줄(사람 말) */
 function priceLine(engineId, model) {
   if (engineId === 'omnivoice') return '무료 (내 GPU 서버 · 전기료만)';
+  if (engineId === 'voxcpm') return '무료 (이 PC 그래픽카드 · 전기료만)';
   const p = unitFor(model); if (!p) return '요금 정보 없음';
   const per = p.kind === 'char'
     ? `1만 자당 약 $${(p.usd * 1e4).toFixed(2)}`
@@ -233,7 +244,7 @@ function normVoice(v) {
   if (!v || typeof v !== 'object' || !v.voiceEngine || !ENGINE_IDS.includes(v.voiceEngine.id)) return null;
   const ve = { ...v.voiceEngine };
   const ref = String(v.ref || '');
-  if (ve.id === 'omnivoice') { if (!/^srv:./.test(ref)) return null; return { voiceEngine: { id: 'omnivoice' }, ref, label: String(v.label || ref.slice(4)) }; }
+  if (usesRef(ve.id)) { if (!/^srv:./.test(ref)) return null; return { voiceEngine: { id: ve.id }, ref, label: String(v.label || ref.slice(4)) }; }
   if (!String(ve.voice || '').trim()) return null;
   return { voiceEngine: ve, label: String(v.label || ve.voice) };
 }
@@ -241,7 +252,7 @@ function applyVoice(preset, v) {
   const n = normVoice(v);
   if (!preset || !n) return preset;
   const out = { ...preset, voiceEngine: { ...n.voiceEngine } };
-  if (n.voiceEngine.id === 'omnivoice') {
+  if (usesRef(n.voiceEngine.id)) {
     out.engine = 'omnivoice';
     // 참조텍스트는 채널 참조음성 것 — 다른 목소리에 섞지 않는다(서버 목소리는 서버의 .txt 를 쓴다)
     if (n.ref !== preset.voiceCloneRefAudio) { out.voiceCloneRefAudio = n.ref; out.voiceCloneRefText = ''; }
@@ -253,12 +264,14 @@ function voiceText(v) {
   const n = normVoice(v); if (!n) return '';
   if (n.voiceEngine.id === 'omnivoice') return '☁ ' + n.label;
   const e = byId(n.voiceEngine.id);
+  if (usesRef(e.id)) return `${e.label} · ☁ ${n.label}`;
   return `${e.label.replace(/ TTS$/, '').replace(/^(Microsoft|Google) /, '')} · ${n.label}`;
 }
 
 /** 로그 한 줄 — 「어느 엔진·목소리로 읽었나」 */
 function label(id, preset) {
   const e = byId(id); if (!e) return String(id || '');
+  if (id === 'voxcpm') { const rv = String((preset && preset.voiceCloneRefAudio) || ''); return e.label + (rv ? ` · 목소리 ${rv.startsWith('srv:') ? '☁ ' + rv.slice(4) : path.basename(rv)}` : ''); }
   if (!e.paid) return e.label;
   const cv = channelVoice(preset);
   return `${e.label} · ${cv.model} · 목소리 ${cv.voice || '⚠ 없음'}`;
@@ -276,4 +289,4 @@ function keyInfo(SecretStore) {
   return out;
 }
 
-module.exports = { PROMOS, promoFor, unitFor, promosOf, ENGINES, ENGINE_IDS, CFG_PATH, PRICING, KO_CHARS_PER_SEC, DEFAULT_KRW, DEFAULT_CARD_FEE, byId, load, save, region, krw, cardFee, channelVoice, resolveEngine, synthExtra, label, normVoice, applyVoice, voiceText, keyInfo, estimateUsd, priceLine };
+module.exports = { PROMOS, promoFor, unitFor, promosOf, ENGINES, ENGINE_IDS, REF_ENGINES, usesRef, VOX_SIG, CFG_PATH, PRICING, KO_CHARS_PER_SEC, DEFAULT_KRW, DEFAULT_CARD_FEE, byId, load, save, region, krw, cardFee, channelVoice, resolveEngine, synthExtra, label, normVoice, applyVoice, voiceText, keyInfo, estimateUsd, priceLine };

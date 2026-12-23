@@ -7,6 +7,7 @@
  *   - mai        : Microsoft MAI-Voice (Azure Speech 키)        ┐ 🔊 헤더 「음성 엔진」 팝업에서 고르는
  *   - typecast   : 타입캐스트 TTS (API 키)                      │ 유료 API 엔진(v0.6.67).
  *   - elevenlabs : ElevenLabs TTS (API 키)                       ┘ 키만 있으면 바로 쓴다(서버 없음).
+ *   - voxcpm     : VoxCPM2 로컬 서버(이 PC 에서만 · 고를 때만 · v1.0.97)
  *
  * OmniVoice 는 항상 원격 모드. GPU 머신에서 작업 스케줄러로 자동 시동된 백엔드에
  * baseUrl 로만 연결한다 (spawn 없음).
@@ -95,7 +96,19 @@ class TTSManager {
       return this.isAvailable(id);
     }
 
+    if (id === 'voxcpm') return this._initVoxcpm();
     if (KEY_PROVIDERS[id]) return this._initKeyProvider(id, false);
+    return false;
+  }
+
+  /** 🎙 VoxCPM2(이 PC 로컬 · v1.0.97) — 깔려 있는지만 본다. 서버는 첫 문장을 만들 때 켠다. 없는 PC·판이면 false. */
+  async _initVoxcpm() {
+    try {
+      if (!require('../core/edition').has('voxcpm')) { this.logger('[TTS] 이 판에는 없는 음성 엔진입니다'); return false; }
+      const p = new (require('./providers/voxcpm-provider').VoxcpmProvider)();
+      if (await p.init()) { this.providers.set('voxcpm', p); return true; }
+      this.logger('[TTS] ' + p.why);
+    } catch (e) { this.logger(`[TTS] voxcpm 초기화 실패: ${e.message}`); }
     return false;
   }
 

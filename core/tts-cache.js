@@ -68,11 +68,12 @@ function get(key) {
   const file = path.join(DIR, `${key}.${e.ext}`);
   if (!fs.existsSync(file)) return null;
   touch(file);
-  return { file, dur: e.dur, ext: e.ext };
+  return { file, dur: e.dur, ext: e.ext, ...(e.vox ? { vox: e.vox } : {}) };
 }
 
 // 합성 결과를 캐시에 저장(파일 복사 + 인덱스 기록).
-function put(key, srcPath, dur, ext) {
+//   vox = VoxCPM2 음성의 확인 기록 { gap, ok?, score? }(받아쓰기 확인을 되풀이하지 않게 · 다른 엔진은 넘기지 않는다)
+function put(key, srcPath, dur, ext, vox) {
   try {
     // 🔴 빈 음성은 캐시에 넣지 않는다 — 넣으면 다시 만들어도 **깨진 음성이 그대로 되살아난다**
     //   (2026-09-06 컷857 의 44바이트 wav 가 실제로 캐시에 들어가 있었다).
@@ -81,7 +82,7 @@ function put(key, srcPath, dur, ext) {
     fs.copyFileSync(srcPath, path.join(DIR, `${key}.${ext}`));
     touch(path.join(DIR, `${key}.${ext}`));   // 복사는 원본의 옛 시각을 그대로 옮긴다
     const idx = _idx();
-    idx[key] = { dur, ext, ts: Date.now() };
+    idx[key] = { dur, ext, ts: Date.now(), ...(vox ? { vox } : {}) };
     _saveIdx(idx);
   } catch {}
 }
