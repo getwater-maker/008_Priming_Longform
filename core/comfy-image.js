@@ -37,7 +37,7 @@ const DEFAULTS = {
   //   ⚠ 4 로 두면 검정(빈) 이미지가 실측 12% 발생(순차 74장 0개 / 동시4 24장 3개) → 기본 2 로 낮춤.
   //      검정이 나와도 main 의 복구 패스가 순차로 재생성하지만, 애초에 덜 나오는 게 낫다.
   concurrency: 2,
-  servers: [],             // 저장된 서버 프로필 [{name, baseUrl, cloud, apiKey}] — 드롭다운으로 전환(comfy.org/RunPod 등)
+  servers: [],             // 저장된 서버 프로필 [{name, baseUrl, cloud, apiKey}] — 드롭다운으로 전환(comfy.org 등)
   activeServer: '',        // 현재 선택된 서버 프로필 이름(표시용)
   charRefs: true,          // 👤 Qwen-Image 2.1 인물 참조(core/char-refs 게이트 통과 장면만 · 로컬 전용)
 };

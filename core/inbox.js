@@ -274,8 +274,7 @@ function autoItemOpts(preset) {
   const QC = require('./queue-channel');
   const p = preset || {};
   const imgEngine = EM.migrateImage(p.imgEngine).v;
-  const vv = p.videoEngine == null || p.videoEngine === '' ? 'none' : EM.migrateVideo(p.videoEngine).v;
-  const videoEngine = vv && vv !== 'flow' ? vv : 'none';
+  const videoEngine = p.videoEngine == null || p.videoEngine === '' ? 'none' : (EM.migrateVideo(p.videoEngine).v || 'none');
   const ov = p.name ? QC.channelOverrides(p, '\u0000자동') : {};
   // ⬆ 업로드 = 채널 편집 → 📁 폴더 → ⬆ 업로드 칸에 업로드채널(ytChannelId)이 골라져 있으면 올린다 — 자동 제작에는 헤더 체크박스가 없다(요청서 128줄 · v1.0.66)
   //   ⛔ 옛 값 ytAuto 는 보지 않는다(채널 편집 창에 켬/끔 칸이 없다 — 로이가 볼 수도 바꿀 수도 없다 · 일본 채널이 false 로 남아 있었다)

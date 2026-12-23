@@ -66,6 +66,8 @@ fs.writeFileSync(SCRIPT_PATH, SCRIPT, 'utf8');
   let chMade = false;
   try {
     const win = await app.firstWindow();
+    // 🧪 무음 만들기는 그래픽카드를 쓰지 않는다 — 다른 PC 가 그림을 만드는 중이면 앱이 10분까지 기다려 시험이 멈춘 듯 보였다(2026-12-23)
+    await app.evaluate(() => { const f = global.fetch; global.fetch = (u, o) => (/\/queue$/.test(String(u)) ? Promise.resolve(new Response('{"queue_running":[],"queue_pending":[]}')) : f(u, o)); });
     win.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
     win.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
     await win.waitForSelector('h1', { timeout: 20000 });

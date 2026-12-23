@@ -61,7 +61,7 @@ fs.writeFileSync(B, script('범위 나'), 'utf8');
     await menu(win, 'video');
     const veSel = win.locator('select[data-testid="video-engine"]');
     veBefore = await veSel.inputValue();
-    if (veBefore === 'none') { await veSel.selectOption('flow'); await win.waitForTimeout(300); }
+    if (veBefore === 'none') { await veSel.selectOption('kie:minimax-h3'); await win.waitForTimeout(300); }
     const allBtn = win.locator('[data-testid="range-all"]');
     ok(await allBtn.count() === 1, '「모두 적용」 버튼이 범위 옆에 있다');
     ok(await allBtn.isEnabled(), '대본이 2개 이상이면 눌린다');

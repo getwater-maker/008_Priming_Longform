@@ -3,7 +3,7 @@
 /**
  * Gemini 이미지 Provider — Nano Banana 2 (Gemini 3.1 Flash Image)
  *
- * RunPodComfyProvider 와 동일한 synth() 인터페이스로 ImageManager 에 등록된다.
+ * synth() 인터페이스로 ImageManager 에 등록된다.
  * GPU Pod 불필요 — Google Generative Language API 를 직접 호출.
  *
  * 모델 고정: gemini-3.1-flash-image  (UI 표시명 "Nano Banana 2")
@@ -38,7 +38,7 @@ const RATIO_SIZE = {
   '3:4':  { width: 896, height: 1184 },
 };
 
-// 안전필터를 자극할 수 있는 영어 표현 → 순화 (archive/flow-engine._sanitizeForPolicy 축약)
+// 안전필터를 자극할 수 있는 영어 표현 → 순화
 const POLICY_MAP = [
   [/\bkill(s|ed|ing)?\b/gi, 'defeats'],
   [/\bmurder(s|ed|ing)?\b/gi, 'confronts'],
@@ -142,7 +142,7 @@ class GeminiImageProvider {
   }
 
   /**
-   * 이미지 생성. RunPodComfyProvider.synth 와 동일 인터페이스.
+   * 이미지 생성.
    * @param {object} opts
    * @param {string} opts.prompt       - 영문 프롬프트 (파이프라인에서 번역 완료)
    * @param {string} opts.outputPath   - 결과 저장 절대경로 (.png)

@@ -36,7 +36,7 @@ const DEFAULTS = {
   //   ⚠ 로컬(cloud=false)은 VRAM 때문에 항상 1개씩 강제. 1 = 기존 순차(완전 동일 동작).
   concurrency: 3,
   migratedLtx25: false,    // LTX2.3 → LTX2.5 1회성 이관 완료 표시(사용자가 되돌리면 그 선택 유지)
-  servers: [],             // 저장된 서버 프로필 [{name, baseUrl, cloud, apiKey}] — 드롭다운으로 전환(comfy.org/RunPod 등)
+  servers: [],             // 저장된 서버 프로필 [{name, baseUrl, cloud, apiKey}] — 드롭다운으로 전환(comfy.org 등)
   activeServer: '',        // 현재 선택된 서버 프로필 이름(표시용)
 };
 

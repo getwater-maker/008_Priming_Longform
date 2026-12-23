@@ -47,7 +47,7 @@ ok(/rangeNums\(pr, fromNum, toNum, vidSel\)/.test(MAIN) && (MAIN.match(/rangeNum
 ok(/vidSel: _rg\.sel/.test(MAIN), 'run-batch 가 대본의 방식을 runMakeAllCore 에 넘긴다');
 ok(/vidSel = _rg\.sel/.test(MAIN), 'video-build(perItem)가 방식을 쓴다');
 ok(/vidSel: vsel/.test(MAIN), '모두 적용이 방식도 넣는다');
-ok(/vidSel, flowVideoModel|vidFrom, vidTo, vidSel/.test(APP), '헤더 설정 묶음에 vidSel');
+ok(/vidFrom, vidTo, vidSel/.test(APP), '헤더 설정 묶음에 vidSel');
 ok((APP.match(/vidSel: normVidSel\((?:p|ch)\.vidSel\)/g) || []).length === 2, '채널 편집 읽기·저장 두 곳 모두 vidSel');
 ok(/data-testid="vid-sel"/.test(APP) && /data-testid="ch-vid-sel"/.test(APP), '헤더·채널 편집에 선택 상자');
 

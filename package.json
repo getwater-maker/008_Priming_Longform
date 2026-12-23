@@ -1,7 +1,7 @@
 {
   "name": "priming",
   "productName": "프라이밍 롱폼",
-  "version": "1.0.95",
+  "version": "1.0.96",
   "description": "롱폼(16:9) 영상 제작 — 대본(.md) → TTS → 이미지/영상 → Vrew(.vrew) 자동 제작 + 출판(POD) PDF",
   "main": "bootstrap.js",
   "author": "getwater",
@@ -236,8 +236,6 @@
       "!qwen-design/venv/**",
       "!qwen-design/test.wav",
       "!**/__pycache__/**",
-      "!Wan2.2 I2V/**",
-      "!Wan2.7 I2V/**",
       "!usage-coach/**",
       "!.claude/**",
       "!_*/**",

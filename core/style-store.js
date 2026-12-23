@@ -19,7 +19,7 @@ const STORE_DIR = path.join(os.homedir(), '.flow-app');
 const STORE_PATH = path.join(STORE_DIR, 'styles.json');
 const ORDER_PATH = path.join(STORE_DIR, 'style-order.json');
 
-// 씨앗 스타일 28개 — flow-engine.js 의 옛 STYLE_PROMPTS 객체에서 이관.
+// 씨앗 스타일 28개 — 옛 엔진의 STYLE_PROMPTS 객체에서 이관.
 //   ⚠ 이 목록은 **처음 한 번만** styles.json 으로 옮겨 심는다(그 뒤엔 사용자가 자유롭게 고치고 지운다).
 const _RAW_STYLES = [
   { id: 'k-webtoon',         name: '한국 웹툰',           prompt: 'beautiful Korean webtoon style, manhwa art, soft shading, detailed characters, emotional expressions, Korean comic illustration, clean lineart, pastel colors' },

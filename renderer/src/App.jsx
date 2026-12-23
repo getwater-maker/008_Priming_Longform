@@ -252,12 +252,12 @@ function ComfyEngineOptions({ cfg, kind = 'image', value = '' }) {
 }
 // 🧩 ② 이미지 · ③ 비디오 도구 목록(v0.9.66 · 로이 2026-10-17 「장기적으로 kie 하나로 운영」) — **헤더·채널 편집이 이 하나를 쓴다**
 //   이미지 = 🖥 Qwen-Image 2.1 Turbo(로컬) → kie 이미지 모델 · 비디오 = ☁ MiniMax H3 레퍼런스(R2V) → kie 비디오 모델 → 없음.
-//   Flow·나노바나나·다른 ComfyUI 워크플로는 목록에서 뺐다(코드는 남김) — 저장된 값이 그것이면 「(옛 설정) …」으로 그대로 보이고 그대로 돈다
+//   나노바나나·다른 ComfyUI 워크플로는 목록에서 뺐다(코드는 남김) — 저장된 값이 그것이면 「(옛 설정) …」으로 그대로 보이고 그대로 돈다
 //   (일치하는 option 이 없으면 드롭다운이 빈칸이 되고, 조용히 다른 엔진으로 바꾸면 요금이 바뀐다).
 const QWEN_LOCAL_WF_RE = /image_qwen21_turbo\.json$/i;
 const MM_R2V_WF_RE = /video_minimax_h3_ref2v_cloud\.json$/i;
 // 지운 옛 도구의 이름표는 core/engine-migrate 의 LEGACY_LABEL 한 곳(이름을 화면에 다시 두지 않는다)
-const LEGACY_ENGINE_LABEL = { ...EM.LEGACY_LABEL, flow: 'Flow (구독)', gemini: '나노바나나 2.1 즉시', 'gemini-batch': '나노바나나 2.1 배치' };
+const LEGACY_ENGINE_LABEL = { ...EM.LEGACY_LABEL, gemini: '나노바나나 2.1 즉시', 'gemini-batch': '나노바나나 2.1 배치' };
 function legacyEngineLabel(v, cfg) {
   const c = parseComfyVal(v);
   if (c) { const w = comfyWorkflows(cfg).find((x) => x.path === c.path); return `${c.cloud ? '☁' : '🖥'} ${w ? wfLabel(w) : (String(c.path).split(/[\\/]/).pop() || 'ComfyUI')}`; }
@@ -378,7 +378,7 @@ const normImgEngine = (v) => EM.migrateImage(v).v;
 const KIE_PROXY_READY = false;
 const SETTINGS_TABS = (owner) => [['keys', '🔑 API 키'], ...(owner ? [['server', '🖧 서버']] : []), ['yt', '📺 채널 연결'], ['folders', '📁 폴더'], ['account', '👤 계정']];
 const SETTINGS_TAB_ALIAS = (tab, owner) => {
-  const t = ({ comfy: 'server', img: 'server', vid: 'server', tts: 'server', flow: 'keys', free: 'keys', acct: 'keys' })[tab] || tab || 'keys';
+  const t = ({ comfy: 'server', img: 'server', vid: 'server', tts: 'server', free: 'keys', acct: 'keys' })[tab] || tab || 'keys';
   return SETTINGS_TABS(owner).some(([id]) => id === t) ? t : 'keys';
 };
 const SCRIPT_STYLE_ID = '__script__';   // 📜 이미지 스타일 목록의 「대본스타일」 — main.js 의 SCRIPT_STYLE_ID 와 같은 값
@@ -656,7 +656,7 @@ export default function App() {
   const preBookPresetRef = useRef('');   // 출판 탭에 들어오기 전 채널
   const [reloadTick, setReloadTick] = useState(0);   // 🔁 밖에서 바뀐 대본을 자동으로 다시 읽은 횟수
   const [styleId, setStyleId] = useState('chibi');
-  const [imgEngine, setImgEngine] = useState(EM.IMG_DEFAULT); // 'kie:<모델>'(v0.9.66 · 기본 = AI 이미지 Qwen-Image 2.1 · v0.9.92) | 옛 'comfy[::경로]' | 옛 'flow' | 'gemini' (그 밖의 옛 값은 core/engine-migrate 가 바꾼다)
+  const [imgEngine, setImgEngine] = useState(EM.IMG_DEFAULT); // 'kie:<모델>'(v0.9.66 · 기본 = AI 이미지 Qwen-Image 2.1 · v0.9.92) | 옛 'comfy[::경로]' | 'gemini' (그 밖의 옛 값은 core/engine-migrate 가 바꾼다)
   const [videoEngine, setVideoEngine] = useState('none'); // 비디오 제작 도구 — 기본 「없음(이미지만)」
   const [vidFrom, setVidFrom] = useState(1);   // I2V 범위 시작 그룹
   const [vidTo, setVidTo] = useState(1);        // I2V 범위 끝 그룹 (롱폼 기본=도입부 끝)
@@ -668,8 +668,6 @@ export default function App() {
   const restoringItemRef = useRef(false);
   const modeSwitchingRef = useRef(false);   // 모드 전환 중 — 헤더 값이 바뀌어도 활성 항목에 저장하지 않는다
   const [timings, setTimings] = useState({ tts: 0, image: 0, video: 0, make: 0 }); // 작업 소요시간(초)
-  const [flowVideoModel, setFlowVideoModel] = useState('Veo 3.1 - Lite');
-  const [flowCount, setFlowCount] = useState('1x');
   const [upscale, setUpscale] = useState(false);
 
   // 자막/음성 — 초기값은 롱폼 기준(주 사용 모드). 마운트 시 mode-profiles 로 재확정.
@@ -809,7 +807,7 @@ export default function App() {
   })() : null;
   const [dataHome, setDataHome] = useState(null);   // 💽 작업 데이터 위치(⚙ 설정 → 📁 폴더)
   const [appFolders, setAppFolders] = useState({ reader: '', download: '', def: '' });   // 📁 모든 채널 공통 폴더(⚙ 설정 → 📁 폴더)
-  const [settingsTab, setSettingsTab] = useState('keys');   // SETTINGS_TABS 의 id — 'keys' | 'server'(판매자) | 'yt' | 'folders' | 'account' (v0.9.92 · 옛 comfy·flow 는 SETTINGS_TAB_ALIAS)
+  const [settingsTab, setSettingsTab] = useState('keys');   // SETTINGS_TABS 의 id — 'keys' | 'server'(판매자) | 'yt' | 'folders' | 'account' (v0.9.92 · 옛 comfy 는 SETTINGS_TAB_ALIAS)
   const [findRes, setFindRes] = useState({ active: 0, total: 0 });
   const findTimerRef = useRef(null);                     // 검색 디바운스 타이머
   // 🔴 큐 순회용 중단 플래그 — main 의 S.abort 는 렌더러가 볼 수 없어서, 큐 루프가 중단을 모른 채
@@ -1339,7 +1337,7 @@ export default function App() {
   // ── 액션 핸들러 ──────────────────────────────────────────
   // 대본별 생성 설정 묶음(채널·스타일·배속·엔진·영상범위) — 큐 항목마다 개별 저장.
   function currentSettings() {
-    return { presetName, styleId, ttsSpeed, imgEngine, videoEngine, vidFrom, vidTo, vidSel, flowVideoModel, flowCount, aiNotice, outMode, outTarget };
+    return { presetName, styleId, ttsSpeed, imgEngine, videoEngine, vidFrom, vidTo, vidSel, aiNotice, outMode, outTarget };
   }
   function applySettings(s) {
     if (!s) return;
@@ -1354,8 +1352,6 @@ export default function App() {
     if (s.vidTo != null) setVidTo(s.vidTo);
     setVidSel(normVidSel(s.vidSel) || 'intro');   // 옛 항목(방식 없음) = 도입부 전체
     hasStoredRangeRef.current = (s.vidFrom != null || s.vidTo != null); // 저장된 범위 있으면 기본값 effect 억제
-    if (s.flowVideoModel != null) setFlowVideoModel(s.flowVideoModel);
-    if (s.flowCount != null) setFlowCount(s.flowCount);
     if (s.aiNotice != null) setAiNotice(!!s.aiNotice);
     // 「출력」(전체/음성만/화면만) 고르기는 v0.6.67 에 화면에서 뺐다(로이 2026-10-04) — 옛 저장값이 「화면만」이어도 늘 전체로 만든다.
     if (s.outTarget != null) setOutTarget(normOutTargetUi(s.outTarget));
@@ -1695,7 +1691,7 @@ export default function App() {
     if (!ensurePromptsFilled(shortsNum, { image: 'range', video: 'range' })) return; // 영상=범위 그룹 이미지+i2v
     const sid = await runStyleId(); if (sid === undefined) { setStatus('스타일을 고르지 않아 취소했습니다'); return; }
     setStatus(`비디오 생성중(G${vidFrom}~${vidTo})…`);
-    try { const d = await api.videoBuild({ shortsNum, fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel, engine: videoEngine, flowVideoModel, flowCount, imgEngine, styleId: sid }); setDto(d); setStatus('비디오 완료'); }
+    try { const d = await api.videoBuild({ shortsNum, fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel, engine: videoEngine, imgEngine, styleId: sid }); setDto(d); setStatus('비디오 완료'); }
     catch (e) { logline('오류: ' + e.message); setStatus('오류'); }
   }
   // 이미지·비디오 일괄 삭제 — TTS 삭제(🗑)와 같은 방식. 파일 + 재활용 캐시까지 지워 다음 생성 때 새로 만든다.
@@ -1753,7 +1749,7 @@ export default function App() {
           const _sameCh = !_its.presetName || _its.presetName === presetName;
           if (ph === 'tts') { await api.ttsBuild({ __item: it.id, shortsNum: null, dry: false, presetName: _its.presetName || presetName || null, speed: (_sameCh ? ttsSpeed : (_its.ttsSpeed != null ? _its.ttsSpeed : ttsSpeed)) || null }); }
           if (ph === 'image') { await api.imageBuild({ __item: it.id, shortsNum: null, engine: imgEngine, styleId: qStyle, ...qFb, headerPresetName: presetName || null }); }
-          if (ph === 'video' && videoEngine !== 'none') { await api.videoBuild({ __item: it.id, shortsNum: null, perItem: true /* 대본마다 자기 범위(저장값 → 도입부) — v0.5.73 */, engine: videoEngine, flowVideoModel, flowCount, imgEngine, styleId: qStyle, ...qFb, headerPresetName: presetName || null }); }
+          if (ph === 'video' && videoEngine !== 'none') { await api.videoBuild({ __item: it.id, shortsNum: null, perItem: true /* 대본마다 자기 범위(저장값 → 도입부) — v0.5.73 */, engine: videoEngine, imgEngine, styleId: qStyle, ...qFb, headerPresetName: presetName || null }); }
         } catch (e) { logline(`큐 ${plabel} 오류: ${e.message}`); queueAbortRef.current = true; break stageLoop; }
 
       }
@@ -1772,7 +1768,7 @@ export default function App() {
     setStatus('이미지→비디오 생성중…');
     try {
       let d = await api.imageBuild({ shortsNum, engine: imgEngine, styleId: sid }); if (d) setDto(d);
-      if (videoEngine !== 'none') { d = await api.videoBuild({ shortsNum, fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel, engine: videoEngine, flowVideoModel, flowCount, imgEngine, styleId: sid }); if (d) setDto(d); }
+      if (videoEngine !== 'none') { d = await api.videoBuild({ shortsNum, fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel, engine: videoEngine, imgEngine, styleId: sid }); if (d) setDto(d); }
       setStatus('이미지→비디오 완료');
     } catch (e) { logline('오류: ' + e.message); setStatus('오류'); }
   }
@@ -1786,7 +1782,7 @@ export default function App() {
     try {
       let d = await api.ttsBuild({ shortsNum, dry: false, presetName: presetName || null, speed: ttsSpeed || null }); if (d) setDto(d);
       d = await api.imageBuild({ shortsNum, engine: imgEngine, styleId: sid }); if (d) setDto(d);
-      if (withVid && videoEngine !== 'none') { d = await api.videoBuild({ shortsNum, fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel, engine: videoEngine, flowVideoModel, flowCount, imgEngine, styleId: sid }); if (d) setDto(d); }
+      if (withVid && videoEngine !== 'none') { d = await api.videoBuild({ shortsNum, fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel, engine: videoEngine, imgEngine, styleId: sid }); if (d) setDto(d); }
       setStatus(`${lbl} 완료`);
     } catch (e) { logline('오류: ' + e.message); setStatus('오류'); }
   }
@@ -1797,7 +1793,7 @@ export default function App() {
       shortsNum, engine: imgEngine, presetName: presetName || null, speed: ttsSpeed || null,
       captionStyle: capOverride(), captionMaxChars: effCap, styleId: styleId || null,
       fromNum: parseInt(vidFrom, 10) || 1, toNum: parseInt(vidTo, 10) || 1, vidSel,
-      dry: false, videoEngine, flowVideoModel, flowCount,
+      dry: false, videoEngine,
       aiNotice, // 사용자 선택(작업바 토글)
       outMode,  // 전체 / 음성만 / 화면만
       outTarget, // .vrew / 🎬 유튜브 MP4
@@ -1858,7 +1854,7 @@ export default function App() {
       //   폴백으로 쓰인다. 안 보내면 서버가 getPreset(null)=기본 채널로 떨어져 **엉뚱한 목소리**로 합성된다
       //   (2026-08-31 실사고: 대본 4개를 한 번에 열면 마지막 1개만 presetName 이 저장돼 있었다).
       // 영상 범위는 공통으로 보내지 않는다 — main 이 대본마다 자기 범위(저장값 → 도입부)를 쓴다(v0.5.73).
-      const r = await api.runBatch({ plan, common: { captionStyle: capOverride(), captionMaxChars: effCap, videoEngine, imgEngine, flowVideoModel, flowCount, styleId: batchStyle, ...batchFb, presetName: presetName || null, ttsSpeed: ttsSpeed != null ? ttsSpeed : null, outTarget, aiNotice, outMode, uploadAfter: uploadArg }, openEach: openEachVrew });
+      const r = await api.runBatch({ plan, common: { captionStyle: capOverride(), captionMaxChars: effCap, videoEngine, imgEngine, styleId: batchStyle, ...batchFb, presetName: presetName || null, ttsSpeed: ttsSpeed != null ? ttsSpeed : null, outTarget, aiNotice, outMode, uploadAfter: uploadArg }, openEach: openEachVrew });
       if (r && r.queue) setQueue(r.queue);
       if (r && r.dto) { setDto(r.dto); setFtitle(r.dto.fileTitle || ''); }
       setStatus(r && r.aborted ? '⏹ 제작 중단됨 — 다시 만들면 미완료 작업부터 이어갑니다' : r && r.failed ? '⚠ 제작 미완료 — 문제를 해결한 뒤 만들기를 누르면 이 작업부터 재개합니다' : r && r.stoppedEarly ? `⏸ 이번 편까지 만들고 멈춤 — 남은 ${r.remaining}편은 ⚡ 만들기를 다시 누르면 이어서 만듭니다` : '⚡⚡ 큐 제작 완료');
@@ -1937,7 +1933,7 @@ export default function App() {
     followNow();
     const sid = await runStyleId(); if (sid === undefined) { setStatus('스타일을 고르지 않아 취소했습니다'); return; }
     setStatus(`G${groupNum} 비디오…`);
-    try { const d = await api.videoGroup({ shortsNum, groupNum, engine: videoEngine, flowVideoModel, flowCount, imgEngine, styleId: sid }); setDto(d); setStatus(`G${groupNum} 비디오 완료`); }
+    try { const d = await api.videoGroup({ shortsNum, groupNum, engine: videoEngine, imgEngine, styleId: sid }); setDto(d); setStatus(`G${groupNum} 비디오 완료`); }
     catch (e) { logline('오류: ' + e.message); setStatus('오류'); }
   }
   function playFrom(shortsNum, groupNum, start, tag, force) {
@@ -5975,7 +5971,7 @@ export default function App() {
     const t = setTimeout(() => { api.setQueueSettings(currentSettings(), true, mode === 'book' ? 'book' : 'longform').catch(() => {}); }, 300); // keepChannel: 채널은 열 때 값 유지(다음 대본용 채널 선택이 이 항목을 오염시키지 않게)
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [presetName, styleId, ttsSpeed, imgEngine, videoEngine, vidFrom, vidTo, vidSel, flowVideoModel, flowCount, aiNotice]);
+  }, [presetName, styleId, ttsSpeed, imgEngine, videoEngine, vidFrom, vidTo, vidSel, aiNotice]);
 
   async function copyLog() {
     try { await navigator.clipboard.writeText(logText || ''); setStatus('로그 복사됨'); }

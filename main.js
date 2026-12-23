@@ -636,7 +636,6 @@ app.whenReady().then(() => {
       } catch {}
     })();
   }, 4000);
-  // 자동 업데이트는 bootstrap.js 의 auto-updater 모듈이 담당 (PrimingFlow 방식)
   registerMonitorHotkeys();
 });
 app.on('window-all-closed', () => { if (HEADLESS) return; if (process.platform !== 'darwin') app.quit(); });
@@ -4443,7 +4442,7 @@ ipcMain.handle('export-vrew', async (_e, args = {}) => {
     if (bad.length) {
       log(`⬛ ${prLabel(pr)} — 이상 시각물(검정·노이즈) ${bad.length}개(G${bad.join(', G')}) 감지 → 순차 재생성`);
       pushDtoUpdate();
-      try { await runRotatingImages(pr, dirsB.media, log, styleId, engine || 'rotate', bad, 0, true); }
+      try { await runRotatingImages(pr, dirsB.media, log, styleId, engine || '', bad, 0, true); }
       catch (e) { log(`⚠ 재생성 오류: ${e.message}`); }
       const still = await sweepBadVisuals(pr, log, dirsB.media);
       if (still.length) log(`⛔ ${prLabel(pr)} — 재생성 후에도 이상: G${still.join(', G')} (프롬프트를 바꿔 🔄 재생성하세요)`);
@@ -4485,8 +4484,6 @@ ipcMain.handle('export-vrew', async (_e, args = {}) => {
   return { outRoot, outs };
 });
 
-// ── 이미지 순환(rotation) ── 순서대로 엔진을 돌며 '남은(미생성) 그룹'만 생성. 한 엔진이 한도면 다음 엔진으로 이어감.
-//   startEngine = 사용자가 고른 엔진(맨 앞 우선). ComfyUI 는 순환 제외(별도 단독).
 // Nano Banana 2 Lite (Gemini 이미지 API) — 브라우저 없이 API 로 이미지 생성. imgEngine==='gemini' 일 때.
 async function runGeminiImages(project, imagesDir, logger, styleId, onlyNums, force = false) {
   require('./core/visual-span').markCovered(project, hasVisual);
@@ -5352,8 +5349,6 @@ async function _genGroupVideosCore(pr, mediaDir, onlyNums, videoEngine) {
   if (require('./core/kie-models').isKieVal(videoEngine)) { await runKieVideos(pr, mediaDir, onlyNums, videoEngine); return {}; }
   if (isComfyVal(videoEngine)) { await runComfyVideos(pr, mediaDir, onlyNums, comfyWfOf(videoEngine)); return {}; }
   if (!videoEngine || videoEngine === 'none') { log('⏭ 비디오 도구 「없음」 — 영상을 만들지 않습니다(이미지로 진행)'); return {}; }
-  // 🗑 Flow(Veo)는 v0.9.67 에 지웠다(로이 2026-10-17) — 옛 저장값이면 알리고 건너뛴다(조용히 다른 엔진으로 만들지 않는다)
-  if (videoEngine === 'flow') { log('⏭ Flow 비디오는 삭제됐습니다 — 헤더 「③ 비디오」에서 다른 도구를 고르세요(이번엔 이미지로 진행)'); return {}; }
   log(`⏭ 알 수 없는 비디오 도구 「${videoEngine}」 — 헤더 「③ 비디오」에서 다시 고르세요(이번엔 이미지로 진행)`);
   return {};
 }
@@ -5361,13 +5356,11 @@ async function _genGroupVideosCore(pr, mediaDir, onlyNums, videoEngine) {
 async function runRotatingImages(project, imagesDir, logger, styleId, startEngine, onlyNums, retryLevel = 0, force = false) {
   startEngine = _migImg(startEngine, logger);
   { const nC = require('./core/visual-span').markCovered(project, hasVisual); if (nC && !onlyNums) (logger || log)(`🖼 앞 그룹 그림이 아래층으로 이어지는 그룹 ${nC}개는 따로 그림을 만들지 않습니다`); }
-  // 유료(나노바나나 API) 선택 시 순환을 건너뛰고 Gemini API 로 직접 생성.
   // 🌙 배치 항목 — 그룹 하나만 다시 만들 때(onlyNums)는 몇 분을 기다리게 하지 않고 즉시 생성으로 대신한다.
   if (startEngine === 'gemini-batch') {
     if (onlyNums && onlyNums.length) { logger('🌙 그룹을 골라 다시 만들 때는 배치 대신 즉시 생성합니다'); return runGeminiImages(project, imagesDir, logger, styleId, onlyNums, force); }
     return runGeminiBatchImages(project, imagesDir, logger, styleId, onlyNums, force);
   }
-  if (startEngine === 'flow') { logger('⏭ Flow 이미지는 삭제됐습니다(v0.9.67) — 헤더 「② 이미지」에서 다른 도구를 고르세요'); return; }
   if (startEngine === 'gemini') return runGeminiImages(project, imagesDir, logger, styleId, onlyNums, force);
   // 👑 🖥 로컬 Qwen-Image 2.1 — 관리자만(회원이면 AI 이미지로 · 값이 회원 PC 에 들어와도 로컬 GPU 를 찾지 않게)
   if (require('./core/engine-migrate').isLocalQwen(startEngine)) {
@@ -6051,7 +6044,7 @@ function rangeNums(project, fromNum, toNum, sel = null) {
 
 ipcMain.handle('video-build', async (_e, args = {}) => {
   if (!S.parsed) throw new Error('대본을 먼저 여세요.');
-  const { shortsNum = null, flowVideoModel = 'Veo 3.1 - Lite', flowCount = 'x1', upscale = false, imgEngine = 'rotate' } = args;
+  const { shortsNum = null, upscale = false, imgEngine = '' } = args;
   let engine = _migVid(args.engine == null ? 'none' : args.engine);   // 🔁 지운 옛 영상 도구 값은 여기서 「없음」·AI 영상으로(core/engine-migrate)
   const styleId = effStyleId(_stageStyle(args));   // 🎨 대본 화풍 우선 · 🔀 다른 채널 대본이면 그 채널 화풍
   // 🎬 큐 단계 버튼도 같은 규칙 — 다른 채널 대본의 채널 비디오가 「없음」이면 만들지 않는다(v1.0.14 · core/queue-channel)
@@ -8539,7 +8532,7 @@ async function runMakeAllBody(opts = {}) {
   //   이 함수 안에서 이름·제목·대본 경로가 필요한 곳은 전부 runCtx 를 넘긴다(test:runctx 가 센다).
   const scriptPath = S.scriptPath; const runCtx = { parsed, scriptPath, outRoot };
   if (!opts.dry && !(await royGate(parsed, { queue: !!opts._fromQueue, what: '만들기' }))) return;   // 🟥 미확인 경험(큐 = 던져서 그 편 실패·다음 편 계속)
-  const { shortsNum = null, engine: _engineArg = '', presetName = null, speed = null, captionStyle = null, captionMaxChars = 7, styleId: _styleArg = null, fromNum = null, toNum = null, vidSel: _vidSelArg = null, dry = false, videoEngine: _videoArg = 'none', flowVideoModel = 'Veo 3.1 - Lite', flowCount = 'x1', aiNotice = false, openVrew = true, uploadAfter = null } = opts;
+  const { shortsNum = null, engine: _engineArg = '', presetName = null, speed = null, captionStyle = null, captionMaxChars = 7, styleId: _styleArg = null, fromNum = null, toNum = null, vidSel: _vidSelArg = null, dry = false, videoEngine: _videoArg = 'none', aiNotice = false, openVrew = true, uploadAfter = null } = opts;
   const styleId = effStyleId(_styleArg);   // 🎨 대본 화풍 우선(큐에서 헤더 화풍이 와도 이 대본의 🎨 줄이 이긴다)
   // 🔁 옛 도구 값 → AI 이미지·AI 영상·「없음」(v0.9.92 · core/engine-migrate) — 아래 레인·파이프라인 판정이 바뀐 값을 보게 맨 앞에서
   const engine = _migImg(_engineArg), videoEngine = _migVid(_videoArg);
@@ -9036,11 +9029,11 @@ function _runBatch(args = {}) { return _withMakePending(Array.isArray(args.plan)
       // 이미지·비디오 생성 도구는 **헤더(공통=큐 단위) 우선** — "어느 서비스/GPU로 만드냐"는 큐 전체 공통 선택이라,
       //   헤더에서 고른 도구(예 ComfyUI Krea2)를 큐 전 항목에 적용한다. 헤더값이 없을 때만 항목 저장값 폴백.
       //   (예전엔 항목별 stale 값이 우선이라, 이어받기한 대본이 옛 도구로 되돌아가던 문제 — 로이 결정 2026-07-22.)
-      //   🗑 지운 옛 영상 도구는 core/engine-migrate 가 「없음(이미지만)」으로 읽는다 · Flow 도 v0.9.67 에 지웠다 → 「없음」
+      //   🗑 지운 옛 영상 도구는 core/engine-migrate 가 「없음(이미지만)」으로 읽는다
       // 📥 자동 제작 = 도구·스타일·자막·완성 종류 모두 **그 대본 채널 설정값**(헤더가 없다 — 로이가 헤더에서 그 채널을 고른 것과 같은 값 · core/inbox.autoItemOpts 한 곳)
       const _auto = common.auto ? require('./core/inbox').autoItemOpts(resolvePreset(s.presetName || null)) : null;
       const rawVe = _auto ? _auto.videoEngine : (common.videoEngine != null) ? common.videoEngine : (s.videoEngine != null ? s.videoEngine : 'none');
-      const _ve0 = rawVe === 'flow' ? 'none' : require('./core/engine-migrate').migrateVideo(rawVe).v;
+      const _ve0 = require('./core/engine-migrate').migrateVideo(rawVe).v;
       const ie = _auto ? _auto.imgEngine : (common.imgEngine != null) ? common.imgEngine : (s.imgEngine || '');
       // 🔴 채널(목소리)은 **항목값 우선 → 헤더 폴백**. 둘 다 없으면 getPreset(null)=기본 채널이 되어
       //   **엉뚱한 목소리로 조용히 합성**된다(2026-08-31 실사고). 배속·AI고지도 같은 구멍이라 함께 폴백한다.
@@ -9068,7 +9061,7 @@ function _runBatch(args = {}) { return _withMakePending(Array.isArray(args.plan)
         styleId: _queueItemStyle(common.styleId != null ? common.styleId : (s.styleId || null), common, _ov, it.parsed && it.parsed.projects && it.parsed.projects[0]),
         // ⚠ 영상 범위 = **대본마다 자기 범위**(_itemRange) — 헤더 범위를 모든 대본에 덮지 않는다(v0.5.73).
         fromNum: _rg.fromNum, toNum: _rg.toNum, vidSel: _rg.sel || '',
-        videoEngine: ve, flowVideoModel: common.flowVideoModel || s.flowVideoModel || 'Veo 3.1 - Lite', flowCount: common.flowCount || s.flowCount || 'x1',
+        videoEngine: ve, 
         captionStyle: ('captionStyle' in _ov ? _ov.captionStyle : (common.captionStyle || null)), captionMaxChars: (_ov.captionMaxChars || common.captionMaxChars || 7),
         aiNotice: (s.aiNotice != null ? !!s.aiNotice : !!common.aiNotice), // AI 고지 — 항목값 없으면 헤더값
         // ⚠ 출력 방식은 **헤더(공통) 우선** — 이미지·비디오 도구와 같은 성격(큐 전체 공통, v0.3.61 정책).
@@ -10013,7 +10006,6 @@ ipcMain.handle('abort', () => {
   // 📥 ■ 중단은 자동 제작보다 이긴다 — 받은 편이 남아 있으면 몇 초 뒤 저절로 다시 시작하지 않게 이번 실행 동안 보류(머리 「▶ 자동 이어 가기」로 푼다)
   try { if (AUTO.on && !AUTO.hold && (AUTO.running || _inboxPlan().length)) { AUTO.hold = '■ 중단'; log('📥 ■ 중단 — 받은 편 자동 제작도 보류합니다(머리의 「▶ 자동 이어 가기」로 이어 갑니다)'); _inboxEmit('state'); _inboxProgress(true); } } catch (_) {}
   if (_awake.n - _dlActive <= 0) _dlAbort = true;   // 받기·전사만 돌고 있을 때는 헤더 ■ 이 그것도 멈춘다(제작이 같이 돌면 제작만)
-  // Flow 엔진은 자체 _stopped 플래그로 멈춤 — abort 시 명시적으로 stop() 호출
   // 중단 즉시 '생성 중' 스피너 고착 해제 — 만들다 만 그룹 카드가 계속 스피너를 돌리지 않게.
   clearGeneratingStatus();
   pushDtoUpdate();
@@ -10299,7 +10291,7 @@ ipcMain.handle('set-group-prompt', (_e, args = {}) => {
 // 그룹 1개만 영상 변환 (이미지 → i2v)
 ipcMain.handle('video-group', async (_e, args = {}) => {
   if (!S.parsed) throw new Error('대본을 먼저 여세요.');
-  const { shortsNum, groupNum, flowVideoModel = 'Veo 3.1 - Lite', flowCount = 'x1', upscale = false, imgEngine = 'rotate', styleId: _styleArg = null } = args;
+  const { shortsNum, groupNum, upscale = false, imgEngine = '', styleId: _styleArg = null } = args;
   const engine = _migVid(args.engine == null ? 'none' : args.engine);   // 🔁 지운 옛 영상 도구 값은 「없음」·AI 영상으로(core/engine-migrate)
   const styleId = effStyleId(_styleArg);   // 🎨 대본 화풍 우선
   if (engine === 'none') { log('비디오 엔진 "없음" — 이미지만 사용, 비디오 생성 안 함'); return P.toDTO(S.parsed); }

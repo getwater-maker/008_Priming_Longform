@@ -13,7 +13,7 @@ const VIDEO_USD = {
 const isComfy = (v) => v === 'comfy' || String(v || '').indexOf('comfy::') === 0;
 const KM = require('./kie-models');   // 🧩 kie 단가는 모델 표 한 곳(v0.9.66)
 
-// 이미지 한 장 단가 → { kind: 'paid'|'local'|'sub'|'unknown', usd, label }
+// 이미지 한 장 단가 → { kind: 'paid'|'local'|'unknown', usd, label }
 function imageUnit(engine, comfyCloud) {
   const e = String(engine || '');
   if (KM.isKieVal(e)) { const m = KM.byVal(e, 'image'); return m ? { kind: 'paid', usd: m.usd, label: `AI 이미지 ${m.label} · 장당 $${m.usd}` } : { kind: 'unknown', usd: null, label: '요금 정보 없음' }; }
@@ -22,7 +22,6 @@ function imageUnit(engine, comfyCloud) {
   if (isComfy(e)) return comfyCloud
     ? { kind: 'paid', usd: IMAGE_USD.comfyCloud, label: '클라우드 ComfyUI · 장당 약 $0.014(GPU 11초 실측 · 구독 크레딧에서 차감)' }
     : { kind: 'local', usd: 0, label: '로컬 ComfyUI · 전기료 외 무료' };
-  if (e === 'flow') return { kind: 'sub', usd: 0, label: 'Flow 구독 요금제 안(장당 추가 비용 없음 · 일일 한도 있음)' };
   return { kind: 'unknown', usd: null, label: '요금 정보 없음' };
 }
 // 영상 한 편 단가
@@ -37,7 +36,6 @@ function videoUnit(engine, comfyCloud) {
   if (isComfy(e)) return comfyCloud
     ? { kind: 'paid', usd: VIDEO_USD.comfyCloud, label: '클라우드 ComfyUI · 편당 약 $0.11(GPU 90초 기준 추정 · 모델마다 다름)' }
     : { kind: 'local', usd: 0, label: '로컬 ComfyUI · 전기료 외 무료(편당 수십 분)' };
-  if (e === 'flow') return { kind: 'sub', usd: 0, label: 'Flow(Veo) 구독 크레딧 소진(원화 비용 없음)' };
   return { kind: 'unknown', usd: null, label: '요금 정보 없음' };
 }
 // 개수 × 단가 → 화면 글자. krw = 1달러의 원화.
@@ -45,7 +43,6 @@ function fmtKrw(w) { return w == null ? '' : w === 0 ? '무료' : w < 10 ? `${w.
 function costText(unit, n, krw) {
   if (!unit) return '';
   if (!n) return '남은 것 없음';
-  if (unit.kind === 'sub') return `구독 · ${n}개`;
   if (unit.kind === 'local') return `무료(로컬) · ${n}개`;
   if (unit.kind === 'unknown' || unit.usd == null) return `${n}개 · 요금 정보 없음`;
   return `${fmtKrw(unit.usd * n * (krw || 1400))} · ${n}개`;

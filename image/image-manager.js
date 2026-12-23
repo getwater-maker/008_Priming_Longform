@@ -5,7 +5,6 @@
  *
  * 현재 지원:
  *   - gemini : Nano Banana 2 (Gemini API 직접 호출, GPU 불필요)
- *   (Flow 브라우저 자동화는 flow-engine 경로로 별도 처리)
  *
  * 사용:
  *   const { getInstance } = require('./image/image-manager');

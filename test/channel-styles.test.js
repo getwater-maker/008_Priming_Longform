@@ -120,7 +120,7 @@ console.log('\n[6] 앱 배선 — 원문 대조');
     ['채널 삭제', '삭제`);\n  exportChannelStyles();'],
   ]) chk(main.includes(needle), label + ' 직후 내보낸다');
   chk((main.match(/await pushStylesToServer\(\); exportChannelStyles\(\);/g) || []).length === 4, '스타일 추가·수정·삭제·순서 4곳에서 내보낸다');
-  chk(/syncStylesFromServer\(true\); \} catch \{\}\n[^\n]*\n\s*try \{ exportChannelStyles\(\); \}/.test(main), '앱 시작 때 **동기화 뒤에** 내보낸다(서버에서 받은 스타일이 반영되게)');
+  chk(/syncStylesFromServer\(true\); \} catch \{\}\n(?:[^\n]*\n){0,6}\s*try \{ exportChannelStyles\(\); \}/.test(main), '앱 시작 때 **동기화 뒤에** 내보낸다(서버에서 받은 스타일이 반영되게)');
 
   const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
   chk(/exportChannelStyles: \(\) => ipcRenderer\.invoke\('export-channel-styles'\)/.test(pre), 'preload 노출');
