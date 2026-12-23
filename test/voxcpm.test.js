@@ -175,6 +175,58 @@ async function main() {
   await P.fillTtsList(mix, { ...omni, _spkVoices: { 엄마: { voiceEngine: { id: 'voxcpm' }, ref: 'srv:저음', label: '저음' } } }, mgr, path.join(HOME, 'm'), () => {}, () => false, 1);
   eq(order, ['omnivoice', 'omnivoice', 'voxcpm', 'voxcpm'], '엔진이 섞이면 엔진별로 몰아서 만든다');
 
+  console.log('[7a] 일본어 — 문장마다가 아니라 다 만든 뒤 몰아서 역대조 · OmniVoice 는 예전대로 문장마다');
+  {
+    const ja = ['夜がふけていきました。', '彼は静かに歩いた。', '雨がやみました。', '遠くで犬が鳴いた。', '朝になりました。'];
+    const ev = []; const bad = new Set(['彼は静かに歩いた。', '雨がやみました。']); let nth = {};
+    const m2 = { ...mgr, synthesize: async (t, o) => { ev.push('만듦'); return mgr.synthesize(t, o); } };
+    P._voxVerifyHooks.checkForeign = async (buf, text, L) => {
+      ev.push('들음'); nth[text] = (nth[text] || 0) + 1;
+      if (buf.slice(0, 4).toString() !== 'RIFF' || L !== 'ja') throw new Error('WAV·ja 아님');
+      if (text === '遠くで犬が鳴いた。') return { ok: true, unknown: true, score: null, heard: 'ご視聴ありがとうございました' };
+      if (!bad.has(text)) return { ok: true, score: 1, heard: text };
+      const good = text === '彼は静かに歩いた。' && nth[text] === 2;
+      return { ok: good, score: good ? 0.97 : 0.6, heard: '違う', detail: good ? {} : { rubyMiss: ['雨'] } };
+    };
+    const voxJa = { ...vox, language: 'ja' }, sj = sent(ja), LJ = [];
+    await P.fillTtsList(sj, voxJa, m2, path.join(HOME, 'ja', 'tts-1'), (m) => LJ.push(m), () => false, 1.15);
+    eq(ev.join(' '), [...Array(5).fill('만듦'), ...Array(5).fill('들음'), ...Array(4).fill('만듦'), ...Array(4).fill('들음')].join(' '), '다 만들고 → 몰아서 듣고 → 틀린 두 문장만 다시(배속 mp3 도 WAV 로 풀어 듣는다)');
+    eq(sj.map((s) => [s.backcheck.lang, !!s.backcheck.pending, s.backcheck.unknown, s.backcheck.ok]), [['ja', false, false, true], ['ja', false, false, true], ['ja', false, false, false], ['ja', false, true, true], ['ja', false, false, true]], '통과·고침·미달·확인 불가를 가른다');
+    const rep = fs.readFileSync(path.join(HOME, 'ja', '역대조_보고.tsv'), 'utf8').split(/\r?\n/);
+    ok(/통과 3 · 미달 1 · 확인 불가 1/.test(rep[1]) && /미달.*違う\t雨$/.test(rep[5]), '결과표에 받아쓰기·루비 틀림까지', rep.slice(0, 8));
+    ok(LJ.some((m) => /컷3 아직 의심\(원문과 60% 일치 · 루비 틀림 雨\)/.test(m)), '남은 문장은 까닭과 함께 알린다', LJ.slice(-6));
+    P._voxVerifyHooks.checkForeign = async () => ({ ok: true, unknown: true, score: null, heard: '' });
+    const jd = sent(ja.map((t) => t.replace('。', 'よ。'))); await P.fillTtsList(jd, voxJa, m2, path.join(HOME, 'jd', 'tts-1'), () => {}, () => false, 1);
+    ok(jd.every((s) => s.ttsAudioPath && s.backcheck.pending) && /미달 0/.test(fs.readFileSync(path.join(HOME, 'jd', '역대조_보고.tsv'), 'utf8')), '받아쓰기 서버가 답이 없으면 「확인 전」(미달로 적지 않는다)');
+    delete P._voxVerifyHooks.checkForeign;
+  }
+
+  console.log('[7b] 리모션(TSV) — 채널 엔진을 따른다 · 규격 24kHz · 확인 뒤 고친 것만 다시 쓴다 · OmniVoice 는 예전 그대로');
+  {
+    const T = R('core/tsv-tts'), { parseWav } = R('core/wav-slice');
+    eq(T.cacheKey('가', { voice: 'a', speed: 1, trim: true, seed: 1, ext: '.mp3' }), '7c80628b173405777a1192e77261522a1c018366', 'OmniVoice 열쇠 불변(v1.0.97 값)');
+    const rows = say.map((t, i) => ({ name: `${i + 1}.wav`, text: t }));
+    heard.clear(); say.forEach((t, i) => heard.set(String(i + 1), t)); heard.set('1', '1380년 정월입니다.'); heard.set('1.wav_1', '1388년 정월입니다.'); heard.set('1.wav_2', '1388년');
+    let nAsr = 0, rel = 0;
+    const verify = { transcribe: async (p) => { nAsr++; return heard.get(path.basename(p, '.wav')); }, release: async () => { rel++; }, freeAsr: async () => {} };
+    const base = { rows, ttsMgr: mgr, voice: '저음', speed: 1, seed: 5, engine: 'voxcpm', engineSig: TE.VOX_SIG, verify };
+    calls.length = 0; const lines = [];
+    const out = path.join(HOME, 'tsv'); const r = await T.runTsvBatch({ ...base, outDir: out, onLine: (m) => lines.push(m) });
+    ok(r.made === 5 && !r.failed.length && calls.every((c) => c.provider === 'voxcpm' && c.refName === '저음' && c.cfgValue === undefined), 'VoxCPM2 로 읽는다', [r.made, r.failed]);
+    eq([calls.length, r.check && r.check.fixed, nAsr, rel], [7, 1, 7, 2], '연도를 틀린 문장만 두 번 다시 만들어 고친다');
+    ok(rows.every((x) => parseWav(fs.readFileSync(path.join(out, x.name))).sampleRate === 24000), '48kHz 결과를 24kHz 로 맞춘다(배속 1 · WAV 도)');
+    ok(!fs.readdirSync(out).some((x) => x.startsWith('_tmp_')), '임시 파일이 남지 않는다');
+    calls.length = 0; nAsr = 0; const r2 = await T.runTsvBatch({ ...base, outDir: out }); eq([r2.skipped, calls.length, nAsr], [5, 0, 0], '다시 누르면 건너뛰고 확인도 되풀이하지 않는다');
+    const r3 = await T.runTsvBatch({ ...base, outDir: path.join(HOME, 'tsv2') }); eq([r3.made, calls.length, nAsr], [5, 0, 0], '다른 폴더도 캐시에서 — 고친 음성이 나온다');
+    ok(fs.readFileSync(path.join(HOME, 'tsv2', '1.wav')).equals(fs.readFileSync(path.join(out, '1.wav'))), '캐시에 든 것은 고친 음성');
+    calls.length = 0; await T.runTsvBatch({ ...base, rows: rows.slice(0, 1), engine: undefined, engineSig: undefined, verify: undefined, outDir: path.join(HOME, 'tsv3') });
+    eq(Object.keys(calls[0]).filter((k) => calls[0][k] !== undefined), ['text', 'provider', 'refName', 'seed', 'speed'], 'OmniVoice 인자는 예전 그대로'); eq(calls[0].provider, 'omnivoice', '엔진을 안 주면 OmniVoice');
+    let tries = 0; const stuck = { ...mgr, synthesize: async () => { tries++; throw Object.assign(new Error('참조음성 없음'), { serverStuck: true }); } };
+    const r4 = await T.runTsvBatch({ ...base, ttsMgr: stuck, voice: '없는목소리', outDir: path.join(HOME, 'tsv4') }); eq([tries, r4.failed.length], [1, 1], '목소리 파일이 없으면 첫 문장에서 멈춘다');
+    const ms = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    eq((ms.match(/\.\.\.\(await _remotionTts\(preset\)\)/g) || []).length, (ms.match(/TSV\.runTsvBatch\(/g) || []).length, '리모션 음성 입구가 모두 채널 엔진을 거친다');
+  }
+
   console.log('[8] 판·소스 규칙');
   for (const f of ['voxcpm/voxcpm_server.py', 'core/voxcpm-service.js', 'tts/providers/voxcpm-provider.js', 'core/vox-check.js', 'core/vox-verify.js']) ok(!ED.inEditionFile(f, 'member') && fs.existsSync(path.join(ROOT, f)), '판매판엔 안 들어간다: ' + f);
   const py = fs.readFileSync(path.join(ROOT, 'voxcpm/voxcpm_server.py'), 'utf8');

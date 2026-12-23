@@ -3151,6 +3151,22 @@ function _remotionVoiceCfg(presetName, args = {}) {
   const seed = preset.seed != null && preset.seed !== '' ? preset.seed : undefined;
   return { preset, voice, speed, dict, dictPath, seed };
 }
+// 🎙 리모션 음성의 엔진 — 채널이 VoxCPM2 면 그것으로(받아쓰기 확인까지), 그 밖은 예전과 같이 채널 engine(유료 엔진은 리모션에서 쓰지 않는다)
+async function _remotionTts(preset) {
+  const vox = TtsEngines.resolveEngine(preset) === 'voxcpm';
+  const { mgr, ok } = await P.makeTtsManager(log, vox ? 'voxcpm' : (preset.engine || 'omnivoice'));
+  if (!vox) return { ttsMgr: mgr };
+  if (!ok) throw new Error(ttsDownMsg(preset));
+  log(`🔊 음성 엔진 — ${TtsEngines.label('voxcpm', preset)}`);
+  const svc = require('./core/voxcpm-service').service();
+  return {
+    ttsMgr: mgr, engine: 'voxcpm', engineSig: TtsEngines.VOX_SIG,
+    verify: {
+      transcribe: (f) => require('./tts/asr-client').transcribe(f, { language: 'ko', timeoutMs: 180000 }),
+      release: (why) => svc.release(why), freeAsr: () => svc.freeAsr(),
+    },
+  };
+}
 
 ipcMain.handle('remotion-open-tsv', async (_e, args = {}) => {
   const preset = args.presetName ? P.getPreset(args.presetName) : S.preset;
@@ -3228,7 +3244,7 @@ async function _runRemotionTtsCore(args = {}) {
   }
   try {
     const r = await withAwake('리모션 TTS', async () => TSV.runTsvBatch({
-      rows: S.tsv.rows, outDir, ttsMgr: (await P.makeTtsManager(log, preset.engine || 'omnivoice')).mgr,
+      rows: S.tsv.rows, outDir, ...(await _remotionTts(preset)),
       voice, speed, seed,
       trim: args.trim !== false, dict, force: !!args.force,
       onLine: (m) => log(m),
@@ -3607,7 +3623,7 @@ ipcMain.handle('remotion-preview-tts', (_e, args = {}) => enqueueTtsJob('리모�
   const rows = S.tsv.rows.filter((r) => want.has(r.name));
   if (!rows.length) throw new Error('고른 문장을 TSV 에서 찾지 못했습니다 — TSV 를 다시 여세요.');
 
-  const { voice, speed, dict, dictPath, seed } = _remotionVoiceCfg(args.presetName, args);
+  const { preset, voice, speed, dict, dictPath, seed } = _remotionVoiceCfg(args.presetName, args);
   const base = path.basename(S.tsv.path).replace(/\.(tsv|txt)$/i, '');
   const outDir = path.join(os.tmpdir(), 'priming-tsv-preview', _safeFolder(base));
 
@@ -3616,7 +3632,7 @@ ipcMain.handle('remotion-preview-tts', (_e, args = {}) => enqueueTtsJob('리모�
     + (dict.length ? ` · 사전 ${dict.length}항목` : ' · 사전 없음'));
   try {
     const r = await withAwake('리모션 미리듣기', async () => TSV.runTsvBatch({
-      rows, outDir, ttsMgr: (await P.makeTtsManager(log, (args.presetName ? P.getPreset(args.presetName) : S.preset).engine || 'omnivoice')).mgr,
+      rows, outDir, ...(await _remotionTts(preset)),
       voice, speed, seed,
       trim: args.trim !== false, dict,
       // ⚠ force 를 켜지 않는다 — 이미 만든 문장은 캐시에서 즉시 나온다(그게 「빠르게」의 핵심).

@@ -29,6 +29,7 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const { trimSilence } = require('./audio-trim');
+const Lang = require('./lang');
 const { parseWav } = require('./wav-slice');
 // 🔑 TTS 로 실제 보내지는 문자열은 **이 함수 하나로만** 만든다(발음사전 → 물결표 정규화).
 //   호출부가 넘기는 것을 잊으면 사전이 조용히 무시되므로 여기서 기본값으로 묶는다.
@@ -184,6 +185,7 @@ function cacheKey(finalText, cfg) {
     // 🔑 출력 포맷도 키다 — mp3 로 만든 것과 wav 로 만든 것은 다른 파일이다.
     fmt: (cfg.ext || '.mp3').toLowerCase(),
     rate: OUT_RATE, ch: OUT_CHANNELS, br: OUT_BITRATE,
+    es: cfg.engineSig || undefined,   // 🎙 OmniVoice 가 아닌 엔진(VoxCPM2)만 — 없으면 필드가 빠져 옛 열쇠 그대로
     lb: 2,   // 😮‍💨 OmniVoice 가 문장 앞 들숨을 지운 결과(v0.9.20) — 지우기 전 캐시가 되살아나지 않게
   });
   return crypto.createHash('sha1').update(sig).digest('hex');
@@ -195,7 +197,7 @@ function cacheGet(key, ext) {
   try {
     if (!fs.existsSync(f) || !fs.existsSync(m)) return null;
     const meta = JSON.parse(fs.readFileSync(m, 'utf8'));
-    return { file: f, dur: meta.dur, trimmedSec: meta.trimmedSec || 0 };
+    return { file: f, dur: meta.dur, trimmedSec: meta.trimmedSec || 0, ...(meta.vox ? { vox: meta.vox } : {}) };
   } catch { return null; }
 }
 
@@ -274,6 +276,8 @@ async function _retryFs(fn, label, onLine) {
  *   o.outDir    {string}   출력 폴더 (파일명 그대로 떨군다)
  *   o.ttsMgr    {object}   TTSManager — 호출부가 연결까지 마친 것을 넘긴다
  *   o.voice     {string}   서버 공용 목소리 이름 (예: '#01_득수_noBreath')
+ *   o.engine    {'omnivoice'|'voxcpm'}  채널의 음성 엔진(기본 omnivoice) · o.engineSig = 그 엔진의 캐시 정체성(VOX_SIG)
+ *   o.verify    {object}   VoxCPM2 받아쓰기 확인에 쓸 것 { transcribe, release, freeAsr } — 없으면 확인하지 않는다
  *   o.speed     {number}   배속 (1=원래 속도, 0.9=조금 느리게)
  *   o.speedMode {'atempo'|'server'}  느리게 만드는 방식. 아래 주석 참조.
  *   o.trim      {boolean}  앞뒤 무음 제거 (기본 true)
@@ -299,7 +303,8 @@ async function runTsvBatch(o) {
   const outDir = o.outDir;
   const prefix = o.prefix || '';
   const speed = Number(o.speed) || 1;
-  const speedMode = o.speedMode === 'server' ? 'server' : 'atempo';
+  const vox = o.engine === 'voxcpm';
+  const speedMode = (o.speedMode === 'server' && !vox) ? 'server' : 'atempo';   // VoxCPM2 는 언제나 정속으로 합성한다
   const doTrim = o.trim !== false;
   const padSec = o.padSec != null ? o.padSec : undefined;
   const trimThreshold = o.trimThreshold != null ? o.trimThreshold : undefined;
@@ -314,8 +319,13 @@ async function runTsvBatch(o) {
     voice: o.voice, speed, speedMode,
     trim: doTrim, trimThreshold, padSec,
     seed: o.seed, cfgValue: o.cfgValue, inferenceTimesteps: o.inferenceTimesteps, language: o.language,
+    engineSig: vox ? o.engineSig : undefined,
   };
-  const synthOpts = {
+  const synthOpts = vox ? {
+    // 🎙 VoxCPM2 — 같은 참조음성 · 음질 설정은 서버 고정이라 cfg·steps 를 싣지 않는다
+    provider: 'voxcpm', refName: o.voice || undefined, seed: o.seed != null ? o.seed : 1, language: o.language, speed: 1,
+    onGpuWait: onLine, gpuWaitAborted: abort,
+  } : {
     provider: 'omnivoice',
     refName: o.voice || undefined,
     seed: o.seed, cfgValue: o.cfgValue, inferenceTimesteps: o.inferenceTimesteps,
@@ -335,6 +345,47 @@ async function runTsvBatch(o) {
   //   단계별 합계도 같이 모은다 — 느릴 때 어디가 병목인지 로그만 보고 알 수 있게.
   let madeDur = 0, madeGen = 0, sumTts = 0, sumTrim = 0, sumEnc = 0, stageN = 0;
   const t0 = Date.now();
+  // ── 트림 → 배속 → 파일 쓰기 (처음 만들 때와 확인 뒤 다시 쓸 때가 같이 쓴다) ──
+  const writeOut = async (res, outPath, ext, tag) => {
+    const tmpWav = path.join(outDir, '_tmp_' + process.pid + '.wav');
+    try {
+      let buf = res.mp3Buffer;      // ⚠ 이름은 mp3 지만 실제 내용은 WAV 다(OmniVoice·VoxCPM2 출력).
+      let trimmedSec = 0;
+      const _trimT0 = Date.now();
+      if (doTrim) {
+        const t = trimSilence(buf, { padSec, threshold: trimThreshold });
+        if (t.changed) { buf = t.buf; trimmedSec = t.trimmedSec; }
+        else if (t.reason) onLine(tag + '  트림 안 함: ' + t.reason);
+      }
+      const trimMs = Date.now() - _trimT0;
+      const tempo = speedMode === 'atempo' ? speed : 1;
+      const _encT0 = Date.now();
+      let dur;
+      // 🔑 **WAV 출력 + 배속 1 + 이미 24kHz 면 ffmpeg 를 아예 안 부른다** — OmniVoice 출력이 24kHz 모노 WAV 라
+      //   트림한 버퍼를 그대로 쓰면 된다. 문장당 약 0.06초(전체의 2.5%)가 사라진다. (VoxCPM2 는 48kHz → 규격을 맞춘다)
+      const wantWav = ext === '.wav';
+      const rateOk = !vox || parseWav(buf).sampleRate === OUT_RATE;
+      if (wantWav && rateOk && Math.abs(tempo - 1) <= 0.001) {
+        await _retryFs(() => fs.writeFileSync(outPath, buf), tag + ' WAV 쓰기', onLine);
+        const w = parseWav(buf);
+        dur = w.dataSize / (w.sampleRate * w.channels * (w.bitsPerSample / 8));
+      } else {
+        await _retryFs(() => fs.writeFileSync(tmpWav, buf), tag + ' 임시 WAV', onLine);
+        const enc = encodeMp3(tmpWav, outPath, tempo);
+        if (!enc.ok) throw new Error((wantWav ? 'WAV' : 'mp3') + ' 인코딩 실패(ffmpeg)');
+        // 길이는 인코딩 로그에서 함께 얻는다. 못 읽었을 때만 따로 잰다(드문 경우).
+        dur = enc.durationSec || mp3DurationSec(outPath) || (res.durationSec ? res.durationSec / tempo : 0);
+      }
+      return { dur, trimmedSec, trimMs, encMs: Date.now() - _encT0 };
+    } finally {
+      try { fs.unlinkSync(tmpWav); } catch {}
+    }
+  };
+  const toCheck = [];   // 🔎 받아쓰기로 확인할 VoxCPM2 음성(아직 확인 안 한 것만)
+  const needCheck = (row, outName, outPath, key, ext, finalText) => {
+    const v = manifest[outName].vox;
+    if (vox && !(v && v.ok != null) && !Lang.isForeignLang(Lang.detectLang(row.text))) toCheck.push({ num: outName, text: row.text, ttsAudioPath: outPath, key, ext, finalText, backcheck: { engine: 'voxcpm', pending: true, audio: outPath, gap: (v && v.gap) || 0 } });
+  };
   // 진행 중에도 RTF·남은 시간을 볼 수 있게 현재 누계를 넘긴다(355문장이면 15분이라 끝나서 보면 늦다).
   const _stat = () => ({
     rtf: madeDur > 0 ? madeGen / madeDur : null,
@@ -353,13 +404,13 @@ async function runTsvBatch(o) {
     // 🔑 **출력 포맷은 TSV 의 확장자가 정한다.** 앱 설정으로 정하면 파일명과 내용이 어긋난다
     //   (`001.mp3` 인데 내용이 wav). 이름을 정하는 곳을 한 군데(TSV)로 유지한다.
     const ext = (path.extname(outName) || '.mp3').toLowerCase();
-    const wantWav = ext === '.wav';
     const key = cacheKey(finalText, Object.assign({}, cfg, { ext }));
 
     // ── 이어받기: 파일이 그대로 있고 키가 같으면 건드리지 않는다 ──
     if (!o.force && manifest[outName] && manifest[outName].key === key && fs.existsSync(outPath)) {
       skipped.push(outName);
       totalDur += manifest[outName].dur || 0;
+      needCheck(row, outName, outPath, key, ext, finalText);
       if (o.onProgress) o.onProgress(i + 1, rows.length, _stat());
       continue;
     }
@@ -370,7 +421,8 @@ async function runTsvBatch(o) {
       if (hit) {
         try {
           await _retryFs(() => fs.copyFileSync(hit.file, outPath), tag + ' 캐시 복사', onLine);
-          manifest[outName] = { key, dur: hit.dur, text: finalText, trimmedSec: hit.trimmedSec };
+          manifest[outName] = { key, dur: hit.dur, text: finalText, trimmedSec: hit.trimmedSec, ...(hit.vox ? { vox: hit.vox } : {}) };
+          needCheck(row, outName, outPath, key, ext, finalText);
           made.push(outName);
           totalDur += hit.dur || 0;
           onLine(tag + '  재활용 ' + (hit.dur || 0).toFixed(2) + '초');
@@ -386,9 +438,12 @@ async function runTsvBatch(o) {
     const _ttsT0 = Date.now();
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (abort()) break;
-      try { res = await o.ttsMgr.synthesize(finalText, synthOpts); break; }
+      // VoxCPM2 는 시드가 같으면 결과도 같다 → 빈 음성 뒤에는 시드를 바꿔 다시 부른다
+      const so = vox && lastErr && lastErr.emptyAudio ? { ...synthOpts, seed: Number(synthOpts.seed) + attempt * 1000 } : synthOpts;
+      try { res = await o.ttsMgr.synthesize(finalText, so); break; }
       catch (e) {
         lastErr = e;
+        if (e.serverStuck) { consecFail = MAX_CONSEC_FAIL; break; }   // 목소리 파일 없음·엔진을 못 켬 — 다음 문장도 똑같다
         if (attempt < 3) {
           onLine(tag + '  TTS 실패(' + attempt + '/3) — 재시도: ' + e.message);
           await _sleep(1500 * attempt);
@@ -409,36 +464,13 @@ async function runTsvBatch(o) {
     sumTts += Date.now() - _ttsT0; stageN++;
 
     // ── 트림 → 배속 → mp3 ──
-    const tmpWav = path.join(outDir, '_tmp_' + process.pid + '.wav');
     try {
-      let buf = res.mp3Buffer;      // ⚠ 이름은 mp3 지만 실제 내용은 WAV 다(OmniVoice 출력).
-      let trimmedSec = 0;
-      const _trimT0 = Date.now();
-      if (doTrim) {
-        const t = trimSilence(buf, { padSec, threshold: trimThreshold });
-        if (t.changed) { buf = t.buf; trimmedSec = t.trimmedSec; }
-        else if (t.reason) onLine(tag + '  트림 안 함: ' + t.reason);
-      }
-      sumTrim += Date.now() - _trimT0;
-      const tempo = speedMode === 'atempo' ? speed : 1;
-      const _encT0 = Date.now();
-      let dur;
-      // 🔑 **WAV 출력 + 배속 1 이면 ffmpeg 를 아예 안 부른다** — 모델 출력이 이미 24kHz 모노 WAV 라
-      //   트림한 버퍼를 그대로 쓰면 된다. 문장당 약 0.06초(전체의 2.5%)가 사라진다.
-      if (wantWav && Math.abs(tempo - 1) <= 0.001) {
-        await _retryFs(() => fs.writeFileSync(outPath, buf), tag + ' WAV 쓰기', onLine);
-        const w = parseWav(buf);
-        dur = w.dataSize / (w.sampleRate * w.channels * (w.bitsPerSample / 8));
-      } else {
-        await _retryFs(() => fs.writeFileSync(tmpWav, buf), tag + ' 임시 WAV', onLine);
-        const enc = encodeMp3(tmpWav, outPath, tempo);
-        if (!enc.ok) throw new Error((wantWav ? 'WAV' : 'mp3') + ' 인코딩 실패(ffmpeg)');
-        // 길이는 인코딩 로그에서 함께 얻는다. 못 읽었을 때만 따로 잰다(드문 경우).
-        dur = enc.durationSec || mp3DurationSec(outPath) || (res.durationSec ? res.durationSec / tempo : 0);
-      }
-      sumEnc += Date.now() - _encT0;
-      cachePut(key, outPath, { dur, trimmedSec, text: finalText }, ext);
-      manifest[outName] = { key, dur, text: finalText, trimmedSec };
+      const { dur, trimmedSec, trimMs, encMs } = await writeOut(res, outPath, ext, tag);
+      sumTrim += trimMs; sumEnc += encMs;
+      const vx = vox ? { vox: { gap: res.innerGapSec || 0 } } : {};
+      cachePut(key, outPath, { dur, trimmedSec, text: finalText, ...vx }, ext);
+      manifest[outName] = { key, dur, text: finalText, trimmedSec, ...vx };
+      needCheck(row, outName, outPath, key, ext, finalText);
       made.push(outName);
       totalDur += dur;
       totalTrimmed += trimmedSec;
@@ -455,10 +487,37 @@ async function runTsvBatch(o) {
         onLine('연속 ' + consecFail + '개 저장 실패 — 멈춥니다.');
         break;
       }
-    } finally {
-      try { fs.unlinkSync(tmpWav); } catch {}
     }
     if (o.onProgress) o.onProgress(i + 1, rows.length, _stat());
+  }
+
+  // ── 🔎 VoxCPM2 받아쓰기 확인 — 다 만든 뒤 몰아서, 의심 문장만 다시 만든다(롱폼과 같은 core/vox-verify) ──
+  let check = null;
+  if (toCheck.length && o.verify && !abort()) {
+    try {
+      const VV = require('./vox-verify');
+      if (rows.length <= VV.SMALL_JOB) onLine('🔎 받아쓰기 확인은 전체 음성을 만들 때 함께 합니다');
+      else {
+        const save = (s, rec) => {
+          const m = manifest[s.num];
+          m.vox = { gap: rec.gap || 0, ok: rec.ok, score: rec.score };
+          cachePut(s.key, s.ttsAudioPath, { dur: m.dur, trimmedSec: m.trimmedSec, text: s.finalText, vox: m.vox }, s.ext);
+        };
+        const say = (s) => (typeof o.ttsMgr.processText === 'function' ? o.ttsMgr.processText(s.finalText) : s.finalText);
+        check = await VV.run(toCheck, {
+          log: onLine, aborted: abort, ...o.verify,
+          sayText: say, seedOf: () => synthOpts.seed,
+          synth: (s, seed) => o.ttsMgr.synthesize(s.finalText, { ...synthOpts, seed }),
+          commit: async (s, res, rec) => {
+            const w = await writeOut(res, s.ttsAudioPath, s.ext, s.num);
+            totalDur += w.dur - (manifest[s.num].dur || 0);
+            Object.assign(manifest[s.num], { dur: w.dur, trimmedSec: w.trimmedSec });
+            save(s, rec);
+          },
+          mark: save,
+        });
+      }
+    } catch (e) { onLine('⚠ 🔎 음성 확인을 마치지 못했습니다(음성은 그대로 씁니다): ' + e.message); }
   }
 
   // ── 매니페스트 · 실패 리포트 ──
@@ -479,6 +538,7 @@ async function runTsvBatch(o) {
     made: made.length,
     skipped: skipped.length,
     failed,
+    check,
     totalDurationSec: totalDur,
     totalTrimmedSec: totalTrimmed,
     // RTF = 생성시간 ÷ 음성길이 (낮을수록 빠름). **새로 만든 것만** 기준.

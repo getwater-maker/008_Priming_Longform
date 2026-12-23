@@ -255,7 +255,7 @@ t('🔑 앱 설정이 아니라 파일명이 포맷을 정한다 (이름과 내�
 
 t('🔑 WAV + 배속 1 이면 ffmpeg 를 부르지 않는다 (문장당 0.06초 절약)', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'core', 'tsv-tts.js'), 'utf8');
-  assert.ok(/if \(wantWav && Math\.abs\(tempo - 1\) <= 0\.001\)/.test(src),
+  assert.ok(/if \(wantWav && rateOk && Math\.abs\(tempo - 1\) <= 0\.001\)/.test(src),
     'wav 지름길이 없다 — 트림한 버퍼를 그대로 쓰면 인코딩이 통째로 빠진다');
 });
 

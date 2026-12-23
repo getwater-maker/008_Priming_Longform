@@ -181,7 +181,7 @@
 - 🔴 TTS 는 직렬 큐 `enqueueTtsJob` · 빈 음성(헤더만)·무음 음성은 시드를 갈아 다시 만들고 게이트가 막는다 · 문장 사이 쉼은 음성 파일의 `apad`(⛔ vrew 에 빈 클립 금지) · 테스트의 정상 음성 픽스처는 소리가 든 WAV.
 - 🔊 **Gemini TTS 는 Google 키가 아니라 kie 키·크레딧으로**(v1.0.4 · 로이 2026-10-29 · `core/kie-api.speechToBuffer` 한 곳 · 모델은 3.8 Flash·Flash-Lite 둘뿐 · ⛔ Google API 로 되돌리거나 모델을 더하지 말 것 · provider id `'gemini'` 유지 · `test:tts`).
 - 😮‍💨 **문장 앞 들숨 = OmniVoice provider 의 `muteLeadBreath` 한 곳**(v0.9.20 · 길이 불변 · 정적 30ms 기준 · 캐시 키 `lb` 와 짝) — 상세 [TTS](docs/규칙/TTS.md).
-- 🎙 **VoxCPM2 = 고를 수 있는 음성 엔진(로이판 · 기본은 OmniVoice 그대로 · v1.0.97)** — 켜고 끄기는 `core/voxcpm-service` 한 곳 · 🔴 GPU 를 쓰는 새 작업은 시작 전에 `P.releaseVox('<이름>')` · ⛔ 걸음 수·cfg·정밀도를 낮추지 않는다 · 앞 침묵 자르기·받아쓰기 확인(`core/vox-verify`)은 이 엔진에만 · 참조음성으로 읽는 엔진 판정은 `tts-engines.usesRef`(화면 `isRefEngine`) — ⛔ `=== 'omnivoice'` 를 그 뜻으로 새로 쓰지 말 것 · 상세 [TTS](docs/규칙/TTS.md) · `test:voxcpm`.
+- 🎙 **VoxCPM2 = 로이 PC 모든 채널의 음성 엔진(v1.0.98 · 로이 2026-12-23) — 채널 값 `voiceEngine:{id:'voxcpm'}` 만 바꾼다(⛔ 채널 `engine` 칸에 쓰면 채널이 목록에서 사라진다) · 값이 없는 채널·아내 PC·판매판은 OmniVoice** · 리모션 음성도 채널 엔진을 따른다(main `_remotionTts`) · 일본어·베트남어 역대조도 이 엔진이면 다 만든 뒤 몰아서(⛔ 문장마다 받아쓰기 금지 — 두 모델이 그래픽카드에 같이 못 올라간다) — 켜고 끄기는 `core/voxcpm-service` 한 곳 · 🔴 GPU 를 쓰는 새 작업은 시작 전에 `P.releaseVox('<이름>')` · ⛔ 걸음 수·cfg·정밀도를 낮추지 않는다 · 앞 침묵 자르기·받아쓰기 확인(`core/vox-verify`)은 이 엔진에만 · 참조음성으로 읽는 엔진 판정은 `tts-engines.usesRef`(화면 `isRefEngine`) — ⛔ `=== 'omnivoice'` 를 그 뜻으로 새로 쓰지 말 것 · 상세 [TTS](docs/규칙/TTS.md) · `test:voxcpm`.
 
 ### 이미지
 - 🧩 **kie.ai = 이미지·비디오 주력 방향(로이 2026-10-17 「장기적으로 kie 하나로」 · v0.9.66)** — 모델 표·가격은 `core/kie-models` 한 곳(엔진 값 `kie:<id>` · ⛔ id 를 바꾸지 말 것) · 요청은 `core/kie-api` 한 곳(오류도 HTTP 200 → 몸의 code · 402/401 = 멈춤) · 키 secret-store `kie` · ② 이미지·③ 비디오 목록은 헤더·채널 편집 모두 `EngineOptions` 하나(= AI 모델만 + 비디오 「없음」 · 옛 엔진은 저장값일 때만 「(옛 설정)」) · `test:kie`.
@@ -368,7 +368,7 @@
 - 모드는 롱폼/리모션/출판. 쇼츠·플리·ACE-Step 생성 제거(2026-08-22). 내부 이름(`shortsNum`·`shortsDirs`·`~/.shots-maker`)은 유지.
 - Flow 는 삭제(2026-10-17). **ComfyUI·Genspark(브라우저)도 쓰지 않는다**(2026-10-21 — 목록·설정 탭에서 뺐다 · 옛 값은 AI 이미지·AI 영상 · Genspark·Grok 코드는 v1.0.49 에 지웠다). 모델 파일명 `krea2Int4Convrot…` 바꾸지 않음(int4 는 로컬 전용).
 - 비디오 로컬 항목 유지(여유 있을 때 MiniMax turbo4). 기본 비디오 = ☁ LTX2.5. LTX2.5 t2v 도입 안 함(파트너 과금·대본 비호환).
-- TTS = OmniVoice 유지(CosyVoice3 A/B 기각 · 3~4배 느림). 품질 설정 축소 금지.
+- TTS = **VoxCPM2**(2026-12-23 로이 「모든 채널에서 변경」 · 옛 「OmniVoice 유지」 폐기) · OmniVoice 서버는 그대로 둔다(참조음성 라이브러리·받아쓰기·아내 PC·그래픽카드 차례). CosyVoice3 는 기각. 품질 설정 축소 금지.
 - 그룹 영상은 **기본** 음소거(내레이션과 겹침) — 영상 소리는 그룹·채널 「🔊 볼륨」을 고른 때만(v1.0.61 · 로이 2026-11-18) · 삽입 영상은 소리.
 - 레인 분리(같은 모드 안 대본 간 동시 진행) 안 함 — 모드(롱폼/출판) 안에선 `S.parsed` 슬롯 1개라 대본이 섞인다. **모드끼리는 분리됨**(v0.5.103 세계 분리 — 제작 중에도 출판 탭 자유).
 - 사람이 첨부한 그림은 기계 판정으로 지우지 않는다.

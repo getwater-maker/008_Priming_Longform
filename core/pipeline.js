@@ -538,12 +538,12 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
   const voxN = sentences.filter((x) => x && isVox(x)).length;
   const order = (voxN && voxN < sentences.length) ? [...sentences.filter((x) => !isVox(x)), ...sentences.filter(isVox)] : sentences;
   const voxKeys = new Map();    // 확인 뒤 캐시를 고칠 때 쓸 키
-  // 🔎 VoxCPM2 음성에 「확인 전」 표식(한국어만) — 캐시에 확인 기록이 있으면 그것 · 다른 엔진으로 새로 만들면 옛 VoxCPM2 표식을 지운다
+  // 🔎 VoxCPM2 음성에 「확인 전」 표식(모든 언어 · v1.0.98) — 캐시에 확인 기록이 있으면 그것 · 다른 엔진으로 새로 만들면 옛 VoxCPM2 표식을 지운다
   const markVox = (s, vox, rec) => {
     if (!vox) { if (s.backcheck && s.backcheck.engine === 'voxcpm') delete s.backcheck; return; }
-    if (Lang.isForeignLang(Lang.detectLang(s.text))) return;   // 일본어·베트남어는 문장마다 역대조를 이미 했다
     const r = rec || {};
-    s.backcheck = { lang: 'ko', engine: 'voxcpm', gap: r.gap || 0, audio: s.ttsAudioPath, ...(r.ok != null ? { ok: r.ok, score: r.score } : { pending: true }) };
+    const L = Lang.detectLang(s.text);
+    s.backcheck = { lang: Lang.isForeignLang(L) ? L : 'ko', engine: 'voxcpm', gap: r.gap || 0, audio: s.ttsAudioPath, ...(r.ok != null ? { ok: r.ok, score: r.score } : { pending: true }) };
   };
   const failed = [];            // 3회 시도해도 안 된 문장 번호 — 끝에 요약하고 .vrew 게이트가 막는다
   let consecFail = 0;           // 연속 실패 수(서버가 죽었는지 판단)
@@ -641,9 +641,10 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
       continue;   // 다음 문장으로
     }
     // 🔎 역대조 게이트(일본어·베트남어 문장만) — 받아쓰기로 원문대로 들리는지 재고, 미달이면 다른 시드로 다시 만든다.
+    //   🎙 VoxCPM2 음성은 여기서 하지 않고 다 만든 뒤 몰아서(core/vox-verify) — 음성·받아쓰기 모델이 그래픽카드에 같이 못 올라간다(v1.0.98)
     //   🔑 한국어 문장은 타지 않는다(Lang.isForeignLang). 받아쓰기가 실패·환각이면 「확인 불가」로 두고 다시 만들지 않는다.
     const bcLang = Lang.detectLang(s.text);
-    if (Lang.isForeignLang(bcLang) && !(abortSignal && abortSignal())) {
+    if (!vox && Lang.isForeignLang(bcLang) && !(abortSignal && abortSignal())) {
       let best = { res, chk: await BC.checkAudio(res.mp3Buffer, s.text, bcLang, workDir, null, s.ttsText), seed: seedOverride };
       let retries = 0;
       while (!best.chk.ok && !best.chk.unknown && retries < BC.MAX_RETRY && !(abortSignal && abortSignal())) {
@@ -700,10 +701,11 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
       if (todo.length && sentences.length <= VV.SMALL_JOB) { if (onLine) onLine('🔎 받아쓰기 확인은 전체 음성을 만들 때 함께 합니다'); }
       else if (todo.length) {
         const voxSvc = require('./voxcpm-service').service();
-        const save = (s, rec) => { s.backcheck = { ...rec, audio: s.ttsAudioPath }; const k = voxKeys.get(s); if (k && !(s.quiet && s.quiet.out === s.ttsAudioPath)) { try { TtsCache.put(k, s.ttsAudioPath, s.ttsDurationSec, path.extname(s.ttsAudioPath).slice(1).toLowerCase() || 'wav', { gap: rec.gap || 0, ok: rec.ok, score: rec.score }); } catch {} } };
+        const save = (s, rec) => { s.backcheck = { ...rec, audio: s.ttsAudioPath }; const k = voxKeys.get(s); if (k && !(s.quiet && s.quiet.out === s.ttsAudioPath)) { try { TtsCache.put(k, s.ttsAudioPath, s.ttsDurationSec, path.extname(s.ttsAudioPath).slice(1).toLowerCase() || 'wav', { gap: rec.gap || 0, ...(rec.unknown ? {} : { ok: rec.ok, score: rec.score }) }); } catch {} } };
         await VV.run(todo, {
           log: onLine || (() => {}), aborted: abortSignal || (() => false),
           transcribe: voxVerifyHooks.transcribe || ((f) => require('../tts/asr-client').transcribe(f, { language: 'ko', timeoutMs: 180000 })),
+          checkForeign: async (f, s, L) => (voxVerifyHooks.checkForeign || BC.checkAudio)(await wavBytes(f), s.text, L, workDir, null, s.ttsText),
           release: (why) => voxSvc.release(why), freeAsr: () => voxSvc.freeAsr(),
           sayText: (s) => (typeof ttsMgr.processText === 'function' ? ttsMgr.processText(s.ttsText || s.text) : (s.ttsText || s.text)),
           seedOf: (s) => optsFor(s).seed,
@@ -721,7 +723,7 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
     if (fore.length) {
       const rows = fore.map((x) => {
         const b = x.backcheck && x.backcheck.audio === x.ttsAudioPath ? x.backcheck : null;
-        if (!b) return { num: x.num, lang: Lang.detectLang(x.text), score: null, retries: 0, status: x.ttsAudioPath ? '확인 안 함(이전 음성)' : '음성 없음', text: x.text, heard: '' };
+        if (!b || b.pending) return { num: x.num, lang: Lang.detectLang(x.text), score: null, retries: 0, status: !x.ttsAudioPath ? '음성 없음' : b ? '확인 전' : '확인 안 함(이전 음성)', text: x.text, heard: '' };
         return { num: x.num, lang: b.lang, score: b.score, toneErrors: b.tone, rubyMiss: b.rubyMiss || [], retries: b.retries, status: b.unknown ? '확인 불가' : b.ok ? '통과' : '미달', text: x.text, heard: b.heard };
       });
       const file = path.join(path.dirname(workDir), `역대조_보고${label && label !== '롱폼' ? '_' + String(label).replace(/[\\/:*?"<>|]/g, '') : ''}.tsv`);
@@ -735,6 +737,16 @@ async function fillTtsList(sentences, preset, ttsMgr, workDir, onLine, abortSign
     onLine(`⚠ ${label} 음성 실패 ${failed.length}개 (컷 ${failed.slice(0, 12).join(', ')}${failed.length > 12 ? ' …' : ''}) — 「🎤 TTS」를 다시 누르면 빠진 것만 다시 만듭니다.`);
   }
   return { failed };
+}
+
+// 음성 파일 → WAV 바이트(배속이 걸린 문장은 mp3 라 역대조가 앞뒤 무음을 덧댈 수 없다)
+async function wavBytes(file) {
+  if (/\.wav$/i.test(file) || !ffmpegPath) return fs.readFileSync(file);
+  const out = path.join(require('os').tmpdir(), `priming-bc-${process.pid}-${Math.random().toString(36).slice(2, 8)}.wav`);
+  try {
+    await new Promise((ok, no) => require('child_process').execFile(ffmpegPath, ['-y', '-v', 'error', '-i', file, '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', out], { windowsHide: true }, (e) => (e ? no(e) : ok())));
+    return fs.readFileSync(out);
+  } finally { try { fs.unlinkSync(out); } catch (_) {} }
 }
 
 // ✂ 쉼 줄이기(Lab · core/quiet-trim) — 문장들을 채널 설정(quietMaxSec·quietEdge)에 맞춘다(끄면 원본으로).
