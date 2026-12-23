@@ -190,8 +190,9 @@ function update(id, patch) {
   const idx = all.findIndex(p => p.id === id);
   if (idx < 0) return null;
   if (patch.isDefault) for (const p of all) p.isDefault = false;
-  all[idx] = { ...all[idx], ...patch };
-  saveAll(all);
+  const before = all[idx];
+  all[idx] = { ...before, ...patch };
+  if (saveAll(all)) require('../core/script-folders').onChange(before, all[idx]);   // 📁 대본 폴더가 바뀌면 옛 주소를 적어 둔다(옛 자리의 대본도 같은 채널로)
   return all[idx];
 }
 
@@ -199,6 +200,7 @@ function remove(id) {
   const all = loadAll();
   const filtered = all.filter(p => p.id !== id);
   saveAll(filtered);
+  { const gone = all.find(p => p.id === id); if (gone && gone.name) require('../core/script-folders').onRemove(gone.name); }
   return true;
 }
 

@@ -3,6 +3,7 @@
  * yt-packaging.js — ⬆ 유튜브 업로드에 넣을 **제목 · 설명 · 태그**를 정한다 (2026-09-24, v0.5.31)
  *
  * 🔑 정본은 아도나이로이의 **패키징 파일**이다 — `<채널>/패키징/<월>/<대본과 같은 이름>.md`.
+ *   📁 G 드라이브는 번호가 붙고 채널이 안쪽이다(v1.1.0) — `03_대본/<채널>/<월>/X.md` ↔ `04_패키징/<채널>/<월>/X.md`.
  *   거기 `## 제목` · `## 설명글`(``` 블록) · `## 태그`(``` 블록)가 Codex·Claude 검수를 거쳐 확정돼 있다(실측 269편).
  *   앱이 제목을 새로 짓지 않는다 — 두 곳에서 지으면 어긋난다.
  * 설명 끝에 ⏱ 챕터(core/yt-chapters.js — 앱 「⏱ 타임스탬프」 창과 같은 계산)를 붙인다. 해시태그 줄은 맨 끝에 남긴다.
@@ -14,7 +15,8 @@ const path = require('path');
 const CH = require('./yt-chapters');
 
 const PACK = '패키징';
-const SCRIPT = '대본';
+const SCRIPT_RE = /^(\d{1,3}_)?대본$/;       // 대본 · 03_대본
+const PACK_NO_RE = /^\d{1,3}_패키징$/;      // 04_패키징
 
 /** 대본 경로 → 패키징 파일 경로(없으면 null) */
 function findPackagingFile(scriptPath) {
@@ -23,24 +25,38 @@ function findPackagingFile(scriptPath) {
   const base = path.basename(abs);
   const parts = abs.split(path.sep);
   // ① 경로의 「대본」 칸을 「패키징」으로 — 월 폴더 구조가 같다(대본/2026_09 ↔ 패키징/2026_09)
-  const i = parts.lastIndexOf(SCRIPT);
+  let i = parts.length - 2;
+  while (i >= 0 && !SCRIPT_RE.test(parts[i])) i--;
+  const code = (/^\[[^\]]+\]/.exec(base) || [''])[0];
+  const find = (pd) => {
+    const all = _walk(pd, 3);
+    return all.find((f) => path.basename(f) === base) || (code ? all.find((f) => path.basename(f).startsWith(code) && /\.md$/i.test(f)) : null);
+  };
   if (i >= 0) {
-    const cand = [...parts.slice(0, i), PACK, ...parts.slice(i + 1)].join(path.sep);
-    if (_isFile(cand)) return cand;
+    const rest = parts.slice(i + 1);
+    for (const pd of _packDirs(parts.slice(0, i).join(path.sep), parts[i])) {
+      const cand = path.join(pd, ...rest);
+      if (_isFile(cand)) return cand;
+      // 번호 붙은 폴더 = 모든 채널이 한 폴더 안에 있다 → **같은 채널 폴더 안에서만** 찾는다(남의 채널 패키징을 집지 않게)
+      if (parts[i] !== '대본' && rest.length >= 2) { const hit = find(path.join(pd, rest[0])); if (hit) return hit; }
+    }
   }
   // ② 위로 4칸까지 올라가며 「패키징」 폴더를 찾아 같은 이름(없으면 같은 [코드]) 파일을 찾는다
-  const code = (/^\[[^\]]+\]/.exec(base) || [''])[0];
   let dir = path.dirname(abs);
   for (let up = 0; up < 4; up++) {
     const pd = path.join(dir, PACK);
     if (_isDir(pd)) {
-      const hit = _walk(pd, 3).find((f) => path.basename(f) === base)
-        || (code ? _walk(pd, 3).find((f) => path.basename(f).startsWith(code) && /\.md$/i.test(f)) : null);
+      const hit = find(pd);
       if (hit) return hit;
     }
     const nd = path.dirname(dir); if (nd === dir) break; dir = nd;
   }
   return null;
+}
+/** 대본 폴더 옆의 패키징 폴더 — 「대본」 옆은 「패키징」, 「03_대본」 옆은 「NN_패키징」 */
+function _packDirs(parent, scriptDirName) {
+  if (scriptDirName === '대본') return [path.join(parent, PACK)];
+  try { return fs.readdirSync(parent, { withFileTypes: true }).filter((e) => PACK_NO_RE.test(e.name) && e.isDirectory()).map((e) => path.join(parent, e.name)); } catch (_) { return []; }
 }
 function _isFile(p) { try { return fs.statSync(p).isFile(); } catch (_) { return false; } }
 function _isDir(p) { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } }
@@ -140,8 +156,25 @@ function buildUploadMeta(a = {}) {
     source: pk.title ? 'packaging' : 'script',
     packagingPath: pf,
     chapters: chN,
+    chaptersText: chText,
     notes,
   };
 }
 
-module.exports = { findPackagingFile, parsePackaging, insertChapters, buildUploadMeta };
+/**
+ * 메타를 만들 때 패키징을 못 읽어 대본 제목으로 채운 것(source 'script')을 다시 채운다(v1.1.0) — 대본·패키징이 G 에 있으면
+ * 드라이브가 끊긴 순간엔 안 보인다 → 그대로 올리면 대본 제목·빈 설명으로 나간다. 여전히 없으면 받은 그대로.
+ */
+function refillMeta(meta, scriptPath) {
+  if (!meta || meta.source !== 'script') return meta;
+  const pf = findPackagingFile(scriptPath);
+  if (!pf) return meta;
+  let pk; try { pk = parsePackaging(fs.readFileSync(pf, 'utf8')); } catch (_) { return meta; }
+  if (!pk.title) return meta;
+  return {
+    ...meta, title: pk.title, description: insertChapters(pk.description, meta.chaptersText || ''), descriptionNoChapters: String(pk.description || '').trim(),
+    tags: pk.tags, source: 'packaging', packagingPath: pf, notes: (meta.notes || []).filter((n) => !/^패키징 파일/.test(n)),
+  };
+}
+
+module.exports = { findPackagingFile, parsePackaging, insertChapters, buildUploadMeta, refillMeta };

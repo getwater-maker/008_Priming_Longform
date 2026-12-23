@@ -139,16 +139,15 @@ function noteKey(note) {
 const _norm = (p) => path.resolve(String(p)).replace(/[\\/]+$/, '').toLowerCase();
 /**
  * 대본 경로 → 채널(대본 폴더가 이 대본을 품는 채널 중 가장 깊은 것 하나). 같은 폴더를 둘 이상이 쓰면 거절.
- * channels = [{ name, scriptFolder, … }] → { ok, preset } | { ok:false, reason, detail }
+ * channels = [{ name, scriptFolder, altFolders?, … }] → { ok, preset } | { ok:false, reason, detail }
+ *   altFolders = 그 채널이 예전에 쓰던 대본 폴더(core/script-folders · D → G) — 지금 폴더로 못 찾은 때만 본다
  */
 function pickChannel(scriptPath, channels) {
   const sp = _norm(scriptPath);
-  const hits = [];
-  for (const c of channels || []) {
-    if (!c || !c.name || !c.scriptFolder) continue;
-    const f = _norm(c.scriptFolder);
-    if (sp === f || sp.startsWith(f + path.sep) || sp.startsWith(f + '/')) hits.push({ c, f });
-  }
+  const holds = (f) => sp === f || sp.startsWith(f + path.sep) || sp.startsWith(f + '/');
+  const list = (channels || []).filter((c) => c && c.name && c.scriptFolder);
+  let hits = list.map((c) => ({ c, f: _norm(c.scriptFolder) })).filter((h) => holds(h.f));
+  if (!hits.length) hits = list.flatMap((c) => (c.altFolders || []).map((p) => ({ c, f: _norm(p) }))).filter((h) => holds(h.f));
   if (!hits.length) return { ok: false, reason: REASON.noChannel, detail: '이 대본을 품는 「대본 폴더」를 가진 채널이 없습니다' };
   hits.sort((a, b) => b.f.length - a.f.length);
   const top = hits.filter((h) => h.f === hits[0].f);

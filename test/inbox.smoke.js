@@ -186,6 +186,21 @@ async function launch(args = [], env = ENV) {
       const q2 = await A.win.evaluate(async (t) => (await window.api.listQueue()).queue.longform.items.filter((x) => x.title === t || (x.scriptPath || '').includes(t)).length, e1.name);
       ok(q2 === 1, '🔁 큐에 같은 대본이 하나만(옛 항목을 빼고 새로 열었다): ' + q2); }
 
+    // ④-e 📁 대본 주소를 옮긴 뒤(v1.1.0) — 새 주소(03_대본)·옛 주소(대본) 쪽지를 모두 같은 채널로 · 같은 편은 한 번만
+    { const G = path.join(TMP, 'G', '01_유튜브_롱폼'), GDIR = path.join(G, '03_대본', '01_시험');
+      const toG = (ep) => { const rel = path.relative(path.join(CHDIR, '대본'), ep.sp); return { ...ep, sp: w(path.join(GDIR, rel), fs.readFileSync(ep.sp, 'utf8')), pk: w(path.join(G, '04_패키징', '01_시험', rel), fs.readFileSync(ep.pk, 'utf8')) }; };
+      const e8 = episode('1204'), e9 = episode('1205'), g8 = toG(e8), g9 = toG(e9); void g9;
+      fs.rmSync(e8.sp); fs.rmSync(e8.pk);   // 8번 편은 G 에만 있다
+      const sv = await A.win.evaluate(async ({ name, dir }) => { try { await window.api.savePreset({ name, patch: { scriptFolder: dir } }); return (await window.api.getPresetDetail(name)).scriptFolder; } catch (e) { return 'ERR ' + e.message; } }, { name: CH, dir: GDIR });
+      ok(sv === GDIR, '📁 채널 대본 폴더를 G 꼴로 바꿨다: ' + sv);
+      note(g8, {}, 'addr_g.json'); note(e9, {}, 'addr_d.json'); note(g9, {}, 'addr_dup.json');
+      const both = await until(() => { const d = dones(); return d.some((x) => x.f === 'addr_g.json') && d.some((x) => x.f === 'addr_d.json') ? d : null; }, 120000);
+      ok(!!both && both.filter((x) => /^addr_/.test(x.f)).every((x) => x.priming.channel === CH), '📁 G 쪽지 · 옛 주소(D) 쪽지 모두 같은 채널로 만들었다' + (both ? '' : ' — ' + JSON.stringify(rejects().filter((x) => /^addr_/.test(x.f)).map((x) => x.f + ':' + x.reason + ' ' + x.detail))));
+      const du = rejects().find((x) => /^addr_dup/.test(x.f));
+      ok(du && du.reason === '이미 큐에 있음', '📁 같은 편을 다른 주소로 또 부탁하면 한 번만: ' + (du && du.reason));
+      const op = await A.win.evaluate(async ({ p, ch }) => { await window.api.openScriptsList({ items: [{ path: p, presetName: ch }], noPack: true }); return (await window.api.listQueue()).queue.longform.items.map((x) => x.file || ''); }, { p: g9.sp, ch: CH }).catch((e) => ['ERR ' + e.message]);
+      ok(op.filter((x) => x.includes(e9.name)).length === 1, '📁 같은 편을 새 주소로 다시 열어도 큐에 한 줄: ' + JSON.stringify(op.filter((x) => x.includes(e9.name) || /^ERR/.test(x)))); }
+
     // ④-c ■ 중단은 자동 제작보다 이긴다 — 멈춘 편은 다시 저절로 시작하지 않고(보류), 「▶ 자동 이어 가기」로 이어 간다
     const e7 = episode('1203', { sections: 40 });
     note(e7);

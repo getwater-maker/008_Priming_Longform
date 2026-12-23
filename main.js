@@ -346,6 +346,11 @@ function storeActive() {
 function addItem(parsed, scriptPath, outRoot, settings) {
   const q = S.modes[S.mode];
   let it = scriptPath ? q.items.find((x) => x.scriptPath === scriptPath) : null;
+  // 📁 같은 편을 다른 주소(D ↔ G)로 다시 열었다 — 작업본·출력 폴더가 같으므로 한 줄로 둔다(두 줄이면 같은 편을 두 번 만든다 · v1.1.0)
+  if (!it && scriptPath) {
+    it = q.items.find((x) => x.scriptPath && x.outRoot === outRoot && path.basename(x.scriptPath) === path.basename(scriptPath) && _ibKey(x.scriptPath) === _ibKey(scriptPath)) || null;
+    if (it) { log(`📁 큐에 있던 같은 편의 대본 주소를 바꿉니다 — ${it.scriptPath} → ${scriptPath}`); it.scriptPath = scriptPath; }
+  }
   // ⚠ settings 는 **병합**한다 — 통째로 덮으면 이미 저장된 항목 설정(스타일·범위 등)이 날아간다.
   if (it) { it.parsed = parsed; it.outRoot = outRoot; if (settings) it.settings = { ...(it.settings || {}), ...settings }; }
   else { it = { id: newItemId(), parsed, scriptPath, outRoot, settings: settings || null, status: 'idle' }; q.items.push(it); }
@@ -2109,8 +2114,8 @@ ipcMain.handle('today-scripts-scan', () => {
   const byName = new Map(chans.map((p) => [p.name, p]));
   const uploaded = _uploadedNames();
   const r = TS.findToday(chans.map((p) => ({ name: p.name, folder: p.scriptFolder })), (f, ch) => _scriptMade(f.path, byName.get(ch), uploaded), undefined, { thumbRoot: thumbRoot() });   // 📦 판정에 썸네일 그림까지(v1.0.56)
-  const inQueue = new Set(((S.modes.longform && S.modes.longform.items) || []).map((it) => it.scriptPath));
-  r.items = r.items.map((it) => ({ ...it, inQueue: inQueue.has(it.path) }));
+  const inQueue = new Set(((S.modes.longform && S.modes.longform.items) || []).map((it) => _ibKey(it.scriptPath)));   // 📁 옛 주소(D)로 큐에 든 같은 편도
+  r.items = r.items.map((it) => ({ ...it, inQueue: inQueue.has(_ibKey(it.path)) }));
   const unpacked = r.items.filter((x) => !(x.pack && x.pack.ok)).length;
   log(`📅 오늘(${r.today}) 작업할 대본 — 채널 ${chans.length}개 중 ${new Set(r.items.map((x) => x.channel)).size}개 채널에서 ${r.items.length}편${unpacked ? ` · 📦 패키징 미완 ${unpacked}편(큐에 못 넣음)` : ''}`);
   return r;
@@ -2158,7 +2163,7 @@ const AUTO = {
   batches: 0, extended: 0,   // 이번 실행에서 자동 제작을 시작한 번 · 만드는 중에 받아 이어 붙인 편(진단·시험)
   prog: { at: 0, s: '', sig: '' },
 };
-const _ibKey = (p) => path.resolve(String(p || '')).toLowerCase();
+const _ibKey = (p) => require('./core/script-folders').episodeKey(p);   // 📁 편 열쇠 [약칭_MMDD] — 같은 편이 D · G 두 주소로 와도 한 번만(v1.1.0)
 function _inboxOn() { return feat('inbox') && !HEADLESS && (!process.env.PM_UI_SMOKE || !!process.env.PM_INBOX_HOME); }
 function _inboxState() {
   const pend = S.modes.longform.items.filter((it) => it.inbox && AUTO.items.has(_ibKey(it.scriptPath))).length;
@@ -2171,7 +2176,7 @@ function _inboxFinished(rec, result, reason = '') {
 }
 // 받을 채널 = 롱폼 채널 중 「대본 폴더」가 있는 것(📅 오늘 대본과 같은 모음) · 🧪 시험만 임시 채널(__…)도
 function _inboxChannels() {
-  return require('./tts/preset-store').loadAll().filter((p) => p && p.name && (!p.name.startsWith('__') || process.env.PM_UI_SMOKE) && (p.startMode || 'longform') === 'longform' && p.scriptFolder);
+  return require('./core/script-folders').withOld(require('./tts/preset-store').loadAll().filter((p) => p && p.name && (!p.name.startsWith('__') || process.env.PM_UI_SMOKE) && (p.startMode || 'longform') === 'longform' && p.scriptFolder));   // 📁 옛 대본 폴더(D)도 같은 채널로
 }
 function _inboxReject(file, reason, detail, text = null) {
   const IB = require('./core/inbox');
@@ -2247,8 +2252,9 @@ async function _inboxDriveGone(notes) {
   const chans = _inboxChannels(); let gone = '';
   for (const n of notes) {
     const r = IB.readNote(n.file); if (!r.ok) continue;
-    const ch = IB.pickChannel(r.note.script, chans); if (!ch.ok) continue;
-    for (const d of [ch.preset.outUpload, computeOutRoot(r.note.script, ch.preset, 'longform')]) if (d && await DW.missing(d)) gone = d;
+    const ch = IB.pickChannel(r.note.script, chans);
+    // 대본·패키징도 G 에 있을 수 있다(v1.1.0) — 끊긴 채로 보면 「대본 파일 없음」·「패키징 미완」으로 거절한다
+    for (const d of [r.note.script, r.note.packaging, ...(ch.ok ? [ch.preset.outUpload, computeOutRoot(r.note.script, ch.preset, 'longform')] : [])]) if (d && await DW.missing(d)) gone = d;
     if (gone) break;
   }
   if (gone && !AUTO.driveGone) log(`📥 저장 드라이브가 안 보여 받은 쪽지 ${notes.length}개를 그대로 두고 기다립니다 (${gone})`);
@@ -4268,6 +4274,12 @@ async function runYtUpload({ file, channelId, meta, force = false, finish = null
   S.ytAbort = false;
   const st = YT.status();
   const ch = st.channels.find((c) => c.id === channelId);
+  // 📁 대본·패키징도 G 에 있을 수 있다(v1.1.0) — 끊긴 사이에 만든 메타(대본 제목 · 빈 설명)는 돌아온 뒤 패키징으로 다시 채운다
+  if (ch && finish && finish.scriptPath && meta.source === 'script') {
+    if (await DW.missing(finish.scriptPath)) await DW.wait(path.dirname(finish.scriptPath), { log, isAborted: () => !!S.ytAbort, maxMs: DW.maxWait(), what: `「${meta.title}」 업로드 정보` });
+    if (S.ytAbort) return { ok: false, cancelled: true, error: '중단됨' };
+    meta = require('./core/yt-packaging').refillMeta(meta, finish.scriptPath);
+  }
   const title = meta.title;
   const base = { title, channel: ch ? ch.title : channelId, file };
   if (!ch) {
@@ -4365,6 +4377,7 @@ async function runYtFinish({ channelId, videoId, title, finish }) {
   const PK = require('./core/yt-packaging');
   const TF = require('./core/thumb-find');
   try {
+    if (finish.scriptPath && await DW.missing(finish.scriptPath)) await DW.wait(path.dirname(finish.scriptPath), { log, isAborted: () => !!S.ytAbort, maxMs: DW.maxWait(), what: `「${title}」 마무리` });   // 📁 패키징이 G 에 있을 수 있다
     const pf = PK.findPackagingFile(finish.scriptPath);
     let pack = {};
     if (pf) { try { pack = PK.parsePackaging(await fs.promises.readFile(pf, 'utf8')); } catch (_) {} }
