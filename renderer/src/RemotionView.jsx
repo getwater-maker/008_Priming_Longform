@@ -23,10 +23,14 @@ function fmtLeft(sec) {
 const _lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const _lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
-export default function RemotionView({ presetName, presetRev, setStatus, logline, imgToolOptions, vidToolOptions, defaultImgTool, krea2ImgTool, lectureOn }) {
+export default function RemotionView({ presetName, presetRev, setStatus: setAppStatus, logline, imgToolOptions, vidToolOptions, defaultImgTool, krea2ImgTool, lectureOn }) {
   // 🎬 **강 여러 개**를 큐로 다룬다 — 음성 TSV 하나 = 강 하나, 같은 번호의 그림목록이 자동으로 붙는다.
   //   { items:[{id,num,ttsName,imgName,ttsCount,imgCount,…}], activeId, active:{name,rows,errors,img} }
   const [queue, setQueue] = useState(null);
+  // 📣 알림 줄 — 이 화면엔 로그 상자가 없다(2026-12-25). 실패·결과를 여기 한 줄로 보인다(more = 화면에만 덧붙이는 까닭)
+  const [note, setNote] = useState('');
+  const showNote = (t, more) => setNote((String(t || '') + (more ? ' — ' + more : '')).replace(/Error invoking remote method '[^']+': (Error: )?/g, ''));
+  const setStatus = (t, more) => { showNote(t, more); if (setAppStatus) setAppStatus(t); };
   const [busy, setBusy] = useState(false);
   const [prog, setProg] = useState(null);      // { i, n }
   const [result, setResult] = useState(null);
@@ -174,7 +178,7 @@ export default function RemotionView({ presetName, presetRev, setStatus, logline
       // 🔑 **응답을 그대로 재생한다** — `previews` 를 거치면 이번 렌더의 옛 값이라 첫 클릭에 안 들린다.
       playFiles(r.files);
       const fail = (r.failed || []).length;
-      setStatus && setStatus(`🎧 미리듣기 ${(r.files || []).length}개 준비` + (fail ? ` · 실패 ${fail}` : ''));
+      setStatus && setStatus(`🎧 미리듣기 ${(r.files || []).length}개 준비` + (fail ? ` · 실패 ${fail}` : ''), (r.failed || []).slice(0, 3).map((f) => (f.name || '') + ': ' + (f.reason || '')).join(' / '));
     } catch (e) {
       setStatus && setStatus('미리듣기 실패: ' + e.message);
     } finally { setPvBusy(false); setProg(null); }
@@ -202,7 +206,7 @@ export default function RemotionView({ presetName, presetRev, setStatus, logline
     try {
       const r = await api.remotionRunAll({ presetName, imgTool: imgToolVal, vidTool });
       if (r && r.dto) setQueue(r.dto);
-      setStatus && setStatus(`▶ 전체 만들기 — 🎤 ${r.tts} · 🖼 ${r.img}` + (r.vid ? ` · 🎬 ${r.vid}` : '') + (r.fail.length ? ` · ✗ ${r.fail.length}` : ''));
+      setStatus && setStatus(`▶ 전체 만들기 — 🎤 ${r.tts} · 🖼 ${r.img}` + (r.vid ? ` · 🎬 ${r.vid}` : '') + (r.fail.length ? ` · ✗ ${r.fail.length}` : ''), r.fail.slice(0, 5).join(' / '));
     } catch (e) {
       setStatus && setStatus('전체 만들기 실패: ' + e.message);
     } finally { setAllBusy(false); setProg(null); }
@@ -244,7 +248,7 @@ export default function RemotionView({ presetName, presetRev, setStatus, logline
     setVidBusy(true); setProg({ i: 0, n: vidRows.length, videos: true });
     try {
       const r = await api.remotionRunVideos({ presetName, vidTool });
-      setStatus && setStatus(`🎬 영상 — 만듦 ${r.made || 0} · 건너뜀 ${r.skipped || 0}` + (r.noImage ? ` · 그림 없음 ${r.noImage}` : '') + ` · 실패 ${(r.failed || []).length}`);
+      setStatus && setStatus(`🎬 영상 — 만듦 ${r.made || 0} · 건너뜀 ${r.skipped || 0}` + (r.noImage ? ` · 그림 없음 ${r.noImage}` : '') + ` · 실패 ${(r.failed || []).length}`, (r.failed || []).slice(0, 5).map((f) => f.rel + ': ' + f.reason).join(' / '));
     } catch (e) {
       setStatus && setStatus('영상 실패: ' + e.message);
     } finally { setVidBusy(false); setProg(null); }
@@ -366,8 +370,15 @@ export default function RemotionView({ presetName, presetRev, setStatus, logline
         {tsv && <span className="meta">{tsv.name} · {rows.length ? rows.length + '행 · ' + chars.toLocaleString() + '자' : '🖼 ' + imgRows.length + '장 (그림만)'}</span>}
       </div>
 
+      {note && !busy && !pvBusy && !imgBusy && !vidBusy && !allBusy && (
+        <div data-testid="rm-note" role="status" style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', color: /실패 [1-9]|실패:|실패 —|✗|못했/.test(note) ? 'var(--fg-c0392b,#c0392b)' : undefined }}>{note}</span>
+          <button className="ghost" title="알림 지우기" onClick={() => setNote('')}>✕</button>
+        </div>
+      )}
+
       {/* 🎓 강의 화면(㊿ · 관리자만 · 화면표를 열 때만 굽는다) */}
-      {lectureOn && <LectureCard presetName={presetName} logline={logline} hasTts={!!(tsv && tsv.hasTts)} />}
+      {lectureOn && <LectureCard presetName={presetName} logline={(t) => { logline(t); showNote(t); }} hasTts={!!(tsv && tsv.hasTts)} />}
 
       {/* 🎬 강 목록 — 여러 개를 열면 여기서 고른다. 표·개별 버튼의 대상이 함께 바뀐다. */}
       {items.length > 1 && (

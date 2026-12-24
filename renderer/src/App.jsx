@@ -6349,7 +6349,9 @@ export default function App() {
       </div>
     );
   })();
-  // 📜 로그 상자 — 클립 보기에선 ① 칸 아래(docked), 카드 보기·출판·리모션에선 예전의 떠 있는 창(.docked 를 떼면 그 모양).
+  // 📜 로그 상자 — 클립 보기에선 ① 칸 아래(docked), 카드 보기에선 예전의 떠 있는 창(.docked 를 떼면 그 모양).
+  //   ⛔ 🎬 리모션·🎵 음악에는 상자가 없다(로이 2026-12-25) — 화면에서만 뺐다(logText·파일 로그는 그대로). 그 두 화면의 알림은 자기 화면에 띄운다(리모션 = rm-note · 음악 = setMsg)
+  const noLogBox = isRx || isMusic;
   const logDocked = (!noProduction && view === 'clips') || isBk;   // 출판 모드 = 왼쪽 패널 하단에 붙인다
   const thumbOn = feat('thumbEdit');   // 🛒 판매판엔 썸네일 탭이 없다 → 로그
   const lt = isBk ? (logTab === 'ask' ? 'ask' : 'log') : (logTab === 'chars' && !showChars ? (thumbOn ? 'thumb' : 'log') : (logTab === 'thumb' && !thumbOn ? 'log' : logTab));   // 👤 탭은 인물 카드가 있을 때만(관리자)   // 🖼 썸네일 탭은 롱폼 대본용 — 출판 화면은 로그 · 💬 질문
@@ -8115,7 +8117,7 @@ export default function App() {
           </aside>
         )}
       </div>
-      {!logDocked && logBox}
+      {!logDocked && !noLogBox && logBox}
 
       {mediaLoad && (
         <div className="mload" data-testid="media-load">

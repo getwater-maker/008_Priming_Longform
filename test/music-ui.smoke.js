@@ -41,6 +41,13 @@ fs.writeFileSync(SCRIPT_PATH, ['# 음악 탭 세계 점검', '', '## 1. 도입',
 
     await win.click('[data-testid="music-tab"]');
     await win.waitForSelector('[data-testid="music-view"]', { timeout: 5000 });
+    // 🖼📜💬 상자는 음악에서 뺐다(로이 2026-12-25) — 세 화면 모두
+    const SHOT = (process.argv.find((x) => x.startsWith('--shots=')) || '').slice(8);
+    for (const [id, nm] of [['pl', '플리'], ['sfx', '효과음'], ['song', '곡']]) {
+      await win.click(`[data-testid="music-sub-${id}"]`); await win.waitForTimeout(300);
+      ok(await win.locator('#logwrap').count() === 0, `음악 [${nm}] 화면엔 🖼 썸네일·📜 로그·💬 질문 상자가 없다`);
+      if (SHOT) await win.screenshot({ path: path.join(SHOT, `music-${id}.png`) });
+    }
     await win.click('[data-testid="music-sub-song"]');   // [곡][플리] 고른 쪽은 기억된다(시험 저장 공간을 플리 E2E 와 같이 쓴다)
     await win.waitForSelector('[data-testid="music-request"]', { timeout: 5000 });
     ok(await win.locator('[data-testid="music-request"]').isVisible() && await win.locator('[data-testid="music-progress"]').isVisible() && await win.locator('[data-testid="music-library"]').isVisible(), '음악 화면 3칸(제작 요청 · 진행·미리듣기 · 내 음악함)');
@@ -54,6 +61,7 @@ fs.writeFileSync(SCRIPT_PATH, ['# 음악 탭 세계 점검', '', '## 1. 도입',
 
     await win.click('button:has-text("📖 출판")');
     await win.waitForSelector('[data-testid="music-view"]', { state: 'detached', timeout: 5000 });
+    if (SHOT) { await win.waitForTimeout(500); await win.screenshot({ path: path.join(SHOT, 'book.png') }); }
     const qb = await win.evaluate(async () => (await window.api.listQueue()).mode);
     ok(qb === 'book', '출판으로 가면 main 의 보는 세계 = 출판: ' + qb);
     await win.click('[data-testid="music-tab"]');
@@ -69,6 +77,9 @@ fs.writeFileSync(SCRIPT_PATH, ['# 음악 탭 세계 점검', '', '## 1. 도입',
     ok(q1.mode === 'longform' && q1.active === q0.active && q1.n === q0.n, `롱폼 큐 그대로(활성 대본 · ${q1.n}편)`);
     const txt = await win.locator('body').innerText();
     ok(/탭을 오가도 이 문장은 사라지지 않습니다/.test(txt), '롱폼 화면에 그 대본 문장이 다시 보인다');
+    ok(await win.locator('#logwrap.docked').count() === 1 && await win.locator('[data-testid="logtab-log"]').isVisible() && await win.locator('[data-testid="logtab-ask"]').isVisible(), '롱폼에는 상자가 그대로 있다(① 칸 아래)');
+    ok(/모드 전환: music/.test((await win.locator('#log').textContent()) || ''), '음악 화면에 있는 동안의 로그도 롱폼 상자에 그대로 남아 있다');
+    if (SHOT) await win.screenshot({ path: path.join(SHOT, 'longform.png') });
     const mfiles = fs.readdirSync(MHOME).sort();
     ok(mfiles.includes('draft.json') && !mfiles.some((f) => /smproj|workspace/.test(f)), '음악 기록은 음악 폴더에만: ' + mfiles.join(','));
     const draft = JSON.parse(fs.readFileSync(path.join(MHOME, 'draft.json'), 'utf8'));

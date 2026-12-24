@@ -212,6 +212,9 @@ async function checkServerIdle() {
     await win.click('.modetoggle button:has-text("🎬 리모션")');
     await win.waitForSelector('button:has-text("📄 대본 TSV 열기")', { timeout: 10000 });
     ok(true, '리모션 화면이 뜬다 (📄 대본 TSV 열기)');
+    // 🖼📜💬 상자는 리모션에서 뺐다(로이 2026-12-25) — 알림은 화면의 rm-note 한 줄로
+    ok(await win.locator('#logwrap').count() === 0, '리모션 화면엔 🖼 썸네일·📜 로그·💬 질문 상자가 없다');
+    { const shot = (process.argv.find((x) => x.startsWith('--shot=')) || '').slice(7); if (shot) await win.screenshot({ path: shot }); }
     ok(await win.isVisible('button:has-text("🎤 mp3 만들기")'), '🎤 mp3 만들기 버튼');
     // 🎓 강의 카드(㊿ · v1.0.34) — 화면 판정(features.lecture)과 카드가 함께 간다 · 대본 TSV 가 없으면 굽기 단추는 꺼져 있다
     {
@@ -303,9 +306,10 @@ async function checkServerIdle() {
     await win.click('button:has-text("🎧 미리듣기")');
     let capMsg = '';
     for (let i = 0; i < 24 && !capMsg.includes('12개까지'); i++) {
-      capMsg = (await win.textContent('#status').catch(() => '')) || '';
+      capMsg = (await win.locator('[data-testid="rm-note"]').allTextContents()).join('') || '';
       if (!capMsg.includes('12개까지')) await win.waitForTimeout(250);
     }
+    { const shot = (process.argv.find((x) => x.startsWith('--shot=')) || '').slice(7); if (shot) await win.screenshot({ path: shot.replace(/\.png$/, '-note.png') }); }
     ok(capMsg.includes('12개까지'), '상한을 넘기면 만들지 않고 알려준다 (' + capMsg.trim() + ')');
 
     await win.click('button:has-text("선택 해제")');
@@ -456,6 +460,8 @@ async function checkServerIdle() {
     console.log('\n── ①②③ 채널 편집');
     await win.click('.modetoggle button:has-text("롱폼")');
     await win.waitForTimeout(400);
+    ok(await win.locator('#logwrap').count() === 1, '롱폼으로 돌아가면 상자가 있다');
+    ok(/리모션 미리듣기|강 열림/.test((await win.locator('#log').textContent()) || ''), '리모션에서 생긴 로그가 그대로 남아 있다');
     await win.click('button[title*="채널"], button:has-text("⚙")');
     await win.waitForSelector('.modal-card.tabbed', { timeout: 10000 });
     const sel = '.modal-card.tabbed select';
